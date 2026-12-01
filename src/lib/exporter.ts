@@ -1,8 +1,7 @@
 import * as XLSX from 'xlsx'
 import jsPDF from 'jspdf'
-import 'jspdf-autotable'
+import autoTable, { type Table } from 'jspdf-autotable'
 import { CalculationResult } from './calculator'
-import { AlignCenter } from 'lucide-react'
 
 export interface ReceiptDetails {
   issueDate: string
@@ -169,7 +168,7 @@ export function exportInternalAccountingToPDF(
     '$0.00',
   ])
 
-  ;(internalDoc as any).autoTable({
+  autoTable(internalDoc, {
     startY: 72,
     head: [
       [
@@ -287,7 +286,7 @@ export async function exportCustomerInvoiceToPDF(
   const tableFontSize = compactTable ? 6.5 : 8
   const tableCellPadding = compactTable ? 0.25 : 0.5
 
-  ;(customerDoc as any).autoTable({
+  autoTable(customerDoc, {
     startY: tableStartY,
     head: [
       ['Month', 'Payment Date', 'Starting Balance', 'Total Monthly Payment'],
@@ -312,7 +311,8 @@ export async function exportCustomerInvoiceToPDF(
     },
   })
 
-  const tableEndY = (customerDoc as any).lastAutoTable.finalY
+  const tableEndY = (customerDoc as jsPDF & { lastAutoTable: Table })
+    .lastAutoTable.finalY
   const footerTop = Math.min(maximumFooterTop, tableEndY + 4)
   const columnGap = 12
   const columnWidth = (pageWidth - 28 - columnGap) / 2
@@ -373,7 +373,7 @@ export function exportCustomerScheduleToPDF(
     `$${row.totalMonthlyPayment.toFixed(2)}`,
   ])
 
-  ;(customerDoc as any).autoTable({
+  autoTable(customerDoc, {
     startY: 36,
     head: [
       ['Month', 'Payment Date', 'Starting Balance', 'Total Monthly Payment'],

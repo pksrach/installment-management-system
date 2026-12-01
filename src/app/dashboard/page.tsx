@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import Image from 'next/image'
+import { useRef, useState, type FocusEvent, type MouseEvent } from 'react'
 import { signOut, useSession } from 'next-auth/react'
 import { calculateInstallments, CalculationResult } from '@/lib/calculator'
 import {
@@ -15,16 +16,37 @@ import {
   Monitor,
   Bike,
   ShoppingBag,
-  Download,
   FileSpreadsheet,
   FileText,
   LogOut,
   Calculator,
-  RefreshCw,
 } from 'lucide-react'
 
 export default function DashboardPage() {
   const { data: session } = useSession()
+  const lastClickedInput = useRef<HTMLInputElement | null>(null)
+  const selectionIsActive = useRef(false)
+
+  const handleInputClick = (event: MouseEvent<HTMLDivElement>) => {
+    const input = event.target
+    if (!(input instanceof HTMLInputElement)) return
+
+    if (lastClickedInput.current === input && selectionIsActive.current) {
+      selectionIsActive.current = false
+      return
+    }
+
+    input.select()
+    lastClickedInput.current = input
+    selectionIsActive.current = true
+  }
+
+  const handleInputBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.target instanceof HTMLInputElement) {
+      lastClickedInput.current = null
+      selectionIsActive.current = false
+    }
+  }
 
   // Inputs
   const [itemCategory, setItemCategory] = useState<string>('Phone')
@@ -73,12 +95,15 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex items-center space-x-4 bg-slate-800 p-2 px-4 rounded-xl border border-slate-700">
-          <img
+          <Image
             src={
               session?.user?.image ||
               'https://api.dicebear.com/7.x/bottts/svg?seed=user'
             }
             alt="Profile"
+            width={36}
+            height={36}
+            unoptimized
             className="w-9 h-9 rounded-full border border-blue-500"
           />
           <div className="text-xs">
@@ -100,7 +125,11 @@ export default function DashboardPage() {
       {/* Main Grid Layout */}
       <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 mt-8">
         {/* Left Column: Input Panel */}
-        <div className="lg:col-span-4 bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-5 h-fit shadow-xl">
+        <div
+          className="lg:col-span-4 bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-5 h-fit shadow-xl"
+          onClick={handleInputClick}
+          onBlur={handleInputBlur}
+        >
           <h2 className="text-lg font-bold text-white flex items-center gap-2 border-b border-slate-700 pb-3">
             <span>Installment Parameters</span>
           </h2>
@@ -108,7 +137,7 @@ export default function DashboardPage() {
           {/* Item Category Selection */}
           <div className="space-y-2">
             <label className="text-xs font-semibold text-slate-300">
-              Item Category ("Installment pay for what?")
+              Item Category (&quot;Installment pay for what?&quot;)
             </label>
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -248,10 +277,13 @@ export default function DashboardPage() {
               </label>
               <input
                 type="number"
+                min="0"
                 step="0.1"
                 value={monthlyInterestRate}
                 onChange={(e) =>
-                  setMonthlyInterestRate(parseFloat(e.target.value) || 0)
+                  setMonthlyInterestRate(
+                    Math.max(0, parseFloat(e.target.value) || 0)
+                  )
                 }
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
               />
@@ -277,9 +309,15 @@ export default function DashboardPage() {
             </label>
             <input
               type="number"
+              min="0"
               placeholder={`Auto-calculated: $${calculation.roundedPmt}`}
               value={customMonthlyPayment}
-              onChange={(e) => setCustomMonthlyPayment(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value
+                setCustomMonthlyPayment(
+                  value !== '' && Number(value) < 0 ? '0' : value
+                )
+              }}
               className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500 placeholder:text-slate-600"
             />
             <p className="text-[10px] text-slate-500">

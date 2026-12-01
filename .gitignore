@@ -2,7 +2,7 @@ node_modules
 # Keep environment variables out of version control
 .env
 
-/src/generated/prisma
+/src/generated/*
 
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
@@ -39,3 +39,5 @@ next-env.d.ts
 
 # not ignore .env.example
 !.env.example   
+
+.pnpm-store

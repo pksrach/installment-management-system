@@ -8,3 +8,4 @@ yarn.lock
 .git
 scripts/
 locales/
+.pnpm-store
