@@ -14,10 +14,10 @@ datasource db {
 
 model Account {
   id                String  @id @default(cuid())
-  userId            String
+  userId            String  @map("user_id")
   type              String
   provider          String
-  providerAccountId String
+  providerAccountId String  @map("provider_account_id")
   refresh_token     String? @db.Text
   access_token      String? @db.Text
   expires_at        Int?
@@ -29,30 +29,35 @@ model Account {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
+  @@map("account")
 }
 
 model Session {
   id           String   @id @default(cuid())
-  sessionToken String   @unique
-  userId       String
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id")
   expires      DateTime
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("session")
 }
 
 model User {
   id            String    @id @default(cuid())
   name          String?
   email         String?   @unique
-  emailVerified DateTime?
+  emailVerified DateTime? @map("email_verified")
   image         String?
-  isActive      Boolean   @default(false)
+  isActive      Boolean   @default(false) @map("is_active")
   role          String    @default("USER")
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
   accounts     Account[]
   sessions     Session[]
   installments InstallmentPlan[]
+
+  @@map("user")
 }
 
 model VerificationToken {
@@ -61,20 +66,23 @@ model VerificationToken {
   expires    DateTime
 
   @@unique([identifier, token])
+  @@map("verification_token")
 }
 
 model InstallmentPlan {
   id                  String   @id @default(cuid())
-  userId              String
-  itemCategory        String // e.g., Phone, Laptop, Computer, Motorbike
-  itemDescription     String // e.g., iPhone 17 Pro Max 512GB (LL/A)
-  fullPrice           Float // e.g., 1500
-  downPayment         Float // e.g., 500
-  financedPrincipal   Float // e.g., 1000
-  monthlyInterestRate Float // e.g., 0.03
-  totalMonths         Int // e.g., 8
-  monthlyPayment      Float // e.g., 143
-  createdAt           DateTime @default(now())
+  userId              String   @map("user_id")
+  itemCategory        String   @map("item_category") // e.g., Phone, Laptop, Computer, Motorbike
+  itemDescription     String   @map("item_description") // e.g., iPhone 17 Pro Max 512GB (LL/A)
+  fullPrice           Float    @map("full_price") // e.g., 1500
+  downPayment         Float    @map("down_payment") // e.g., 500
+  financedPrincipal   Float    @map("financed_principal") // e.g., 1000
+  monthlyInterestRate Float    @map("monthly_interest_rate") // e.g., 0.03
+  totalMonths         Int      @map("total_months") // e.g., 8
+  monthlyPayment      Float    @map("monthly_payment") // e.g., 143
+  createdAt           DateTime @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("installment_plan")
 }
