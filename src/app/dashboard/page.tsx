@@ -4,6 +4,7 @@ import Image from 'next/image'
 import { useRef, useState, type FocusEvent, type MouseEvent } from 'react'
 import { signOut, useSession } from 'next-auth/react'
 import { calculateInstallments, CalculationResult } from '@/lib/calculator'
+import { formatDecimal } from '@/lib/format-number'
 import {
   exportCustomerScheduleToPDF,
   exportCustomerInvoiceToPDF,
@@ -330,19 +331,19 @@ export default function DashboardPage() {
             <div className="flex justify-between">
               <span className="text-slate-400">Financed Amount:</span>
               <span className="font-bold text-blue-400">
-                ${calculation.financedPrincipal.toFixed(2)}
+                ${formatDecimal(calculation.financedPrincipal)}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Monthly Payment:</span>
               <span className="font-bold text-amber-400">
-                ${calculation.roundedPmt.toFixed(2)} / mo
+                ${formatDecimal(calculation.roundedPmt)} / mo
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Total Interest Earned:</span>
               <span className="font-bold text-emerald-400">
-                +${calculation.totalInterestAccrued.toFixed(2)}
+                +${formatDecimal(calculation.totalInterestAccrued)}
               </span>
             </div>
           </div>
@@ -419,8 +420,9 @@ export default function DashboardPage() {
                   1. Full Store Amortization Schedule (Internal Accounting)
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Includes principal breakdown, {monthlyInterestRate}% interest
-                  profit, and ending balances.
+                  Includes principal breakdown,{' '}
+                  {formatDecimal(monthlyInterestRate)}% interest profit, and
+                  ending balances.
                 </p>
               </div>
               <span className="text-xs font-semibold px-2.5 py-1 bg-blue-500/20 text-blue-400 border border-blue-500/30 rounded-full">
@@ -437,7 +439,9 @@ export default function DashboardPage() {
                     <th className="p-3">Starting Balance</th>
                     <th className="p-3">Total Payment</th>
                     <th className="p-3">Principal Paid</th>
-                    <th className="p-3">Interest ({monthlyInterestRate}%)</th>
+                    <th className="p-3">
+                      Interest ({formatDecimal(monthlyInterestRate)}%)
+                    </th>
                     <th className="p-3">Ending Balance</th>
                   </tr>
                 </thead>
@@ -451,16 +455,20 @@ export default function DashboardPage() {
                         {row.month}
                       </td>
                       <td className="p-3">{row.paymentDate}</td>
-                      <td className="p-3">${row.startingBalance.toFixed(2)}</td>
-                      <td className="p-3 text-amber-400 font-bold">
-                        ${row.totalPayment.toFixed(2)}
+                      <td className="p-3">
+                        ${formatDecimal(row.startingBalance)}
                       </td>
-                      <td className="p-3">${row.principalPaid.toFixed(2)}</td>
+                      <td className="p-3 text-amber-400 font-bold">
+                        ${formatDecimal(row.totalPayment)}
+                      </td>
+                      <td className="p-3">
+                        ${formatDecimal(row.principalPaid)}
+                      </td>
                       <td className="p-3 text-emerald-400">
-                        ${row.interestPaid.toFixed(2)}
+                        ${formatDecimal(row.interestPaid)}
                       </td>
                       <td className="p-3 text-white font-medium">
-                        ${row.endingBalance.toFixed(2)}
+                        ${formatDecimal(row.endingBalance)}
                       </td>
                     </tr>
                   ))}
@@ -469,13 +477,15 @@ export default function DashboardPage() {
                     <td className="p-3">-</td>
                     <td className="p-3">-</td>
                     <td className="p-3 text-amber-400">
-                      ${calculation.grandTotalPaid.toFixed(2)}
+                      ${formatDecimal(calculation.grandTotalPaid)}
                     </td>
-                    <td className="p-3">${calculation.fullPrice.toFixed(2)}</td>
+                    <td className="p-3">
+                      ${formatDecimal(calculation.fullPrice)}
+                    </td>
                     <td className="p-3 text-emerald-400">
-                      ${calculation.totalInterestAccrued.toFixed(2)}
+                      ${formatDecimal(calculation.totalInterestAccrued)}
                     </td>
-                    <td className="p-3">$0.00</td>
+                    <td className="p-3">$0</td>
                   </tr>
                 </tbody>
               </table>
@@ -520,10 +530,10 @@ export default function DashboardPage() {
                       </td>
                       <td className="p-3">{row.paymentDate}</td>
                       <td className="p-3 text-slate-300">
-                        ${row.startingBalance.toFixed(2)}
+                        ${formatDecimal(row.startingBalance)}
                       </td>
                       <td className="p-3 text-emerald-400 font-bold text-sm">
-                        ${row.totalMonthlyPayment.toFixed(2)}
+                        ${formatDecimal(row.totalMonthlyPayment)}
                       </td>
                     </tr>
                   ))}
@@ -532,7 +542,7 @@ export default function DashboardPage() {
                     <td className="p-3">-</td>
                     <td className="p-3">-</td>
                     <td className="p-3 text-emerald-400 text-base">
-                      ${calculation.grandTotalPaid.toFixed(2)}
+                      ${formatDecimal(calculation.grandTotalPaid)}
                     </td>
                   </tr>
                 </tbody>

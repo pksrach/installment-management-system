@@ -2,12 +2,24 @@ import * as XLSX from 'xlsx'
 import jsPDF from 'jspdf'
 import autoTable, { type Table } from 'jspdf-autotable'
 import { CalculationResult } from './calculator'
+import { formatDecimal } from './format-number'
 
 export interface ReceiptDetails {
   issueDate: string
   payerName: string
   payerIdCardNumber: string
   sellerName: string
+}
+
+function formatExcelNumbers(sheet: XLSX.WorkSheet) {
+  for (const address of Object.keys(sheet)) {
+    if (address.startsWith('!')) continue
+
+    const cell = sheet[address]
+    if (cell && typeof cell.v === 'number') {
+      cell.z = formatDecimal(cell.v).includes('.') ? '0.00' : '0'
+    }
+  }
 }
 
 async function loadLogoDataUrl() {
@@ -40,7 +52,7 @@ export function exportToExcel(
     ['Full Price', calc.fullPrice],
     ['Down Payment', calc.downPayment],
     ['Financed Principal', calc.financedPrincipal],
-    ['Monthly Rate', `${(calc.monthlyInterestRate * 100).toFixed(2)}%`],
+    ['Monthly Rate', `${formatDecimal(calc.monthlyInterestRate * 100)}%`],
     ['Total Months', calc.totalMonths],
     ['Rounded Payment', calc.roundedPmt],
     [],
@@ -79,14 +91,15 @@ export function exportToExcel(
   ]
 
   const wsStore = XLSX.utils.aoa_to_sheet(storeData)
+  formatExcelNumbers(wsStore)
   XLSX.utils.book_append_sheet(wb, wsStore, 'Store Accounting')
 
   // 2. Customer Receipt Schedule Table (Month, Starting Balance, Total Monthly Payment)
   const customerData = [
     ['CUSTOMER INSTALLMENT RECEIPT / QUOTATION'],
     ['Item', `${itemCategory} - ${itemDescription}`],
-    ['Full Price', `$${calc.fullPrice.toFixed(2)}`],
-    ['Down Payment', `$${calc.downPayment.toFixed(2)}`],
+    ['Full Price', `$${formatDecimal(calc.fullPrice)}`],
+    ['Down Payment', `$${formatDecimal(calc.downPayment)}`],
     [],
     ['2. CUSTOMER PAYMENT SCHEDULE'],
     [
@@ -104,6 +117,7 @@ export function exportToExcel(
   ]
 
   const wsCustomer = XLSX.utils.aoa_to_sheet(customerData)
+  formatExcelNumbers(wsCustomer)
   XLSX.utils.book_append_sheet(wb, wsCustomer, 'Customer Schedule')
 
   XLSX.writeFile(
@@ -126,23 +140,26 @@ export function exportInternalAccountingToPDF(
   internalDoc.setFontSize(10)
   internalDoc.text(`Item Category: ${itemCategory}`, 14, 26)
   internalDoc.text(`Description: ${itemDescription}`, 14, 32)
-  internalDoc.text(`Full Price: $${calc.fullPrice.toFixed(2)}`, 14, 40)
-  internalDoc.text(`Down Payment: $${calc.downPayment.toFixed(2)}`, 14, 46)
+  internalDoc.text(`Full Price: $${formatDecimal(calc.fullPrice)}`, 14, 40)
+  internalDoc.text(`Down Payment: $${formatDecimal(calc.downPayment)}`, 14, 46)
   internalDoc.text(
-    `Interest Rate: ${(calc.monthlyInterestRate * 100).toFixed(2)}% / month`,
+    `Interest Rate: ${formatDecimal(calc.monthlyInterestRate * 100)}% / month`,
     14,
     52
   )
   internalDoc.text(`Total Months: ${calc.totalMonths}`, 14, 58)
-  internalDoc.text(`Rounded Payment: $${calc.roundedPmt.toFixed(2)}`, 14, 64)
   internalDoc.text(
-    `Financed Amount: $${calc.financedPrincipal.toFixed(2)}`,
+    `Financed Amount: $${formatDecimal(calc.financedPrincipal)}`,
     150,
     40
   )
-  internalDoc.text(`Monthly Payment: $${calc.roundedPmt.toFixed(2)}`, 150, 46)
   internalDoc.text(
-    `Total Interest Earned: $${calc.totalInterestAccrued.toFixed(2)}`,
+    `Monthly Payment: $${formatDecimal(calc.roundedPmt)}`,
+    150,
+    46
+  )
+  internalDoc.text(
+    `Total Interest Earned: $${formatDecimal(calc.totalInterestAccrued)}`,
     150,
     52
   )
@@ -150,22 +167,22 @@ export function exportInternalAccountingToPDF(
   const internalTableData = calc.mainSchedule.map((row) => [
     row.month,
     row.paymentDate,
-    `$${row.startingBalance.toFixed(2)}`,
-    `$${row.totalPayment.toFixed(2)}`,
-    `$${row.principalPaid.toFixed(2)}`,
-    `$${row.interestPaid.toFixed(2)}`,
-    `$${row.totalMonthCost.toFixed(2)}`,
-    `$${row.endingBalance.toFixed(2)}`,
+    `$${formatDecimal(row.startingBalance)}`,
+    `$${formatDecimal(row.totalPayment)}`,
+    `$${formatDecimal(row.principalPaid)}`,
+    `$${formatDecimal(row.interestPaid)}`,
+    `$${formatDecimal(row.totalMonthCost)}`,
+    `$${formatDecimal(row.endingBalance)}`,
   ])
   internalTableData.push([
     'Total',
     '',
     '',
-    `$${calc.grandTotalPaid.toFixed(2)}`,
-    `$${calc.fullPrice.toFixed(2)}`,
-    `$${calc.totalInterestAccrued.toFixed(2)}`,
-    `$${calc.grandTotalPaid.toFixed(2)}`,
-    '$0.00',
+    `$${formatDecimal(calc.grandTotalPaid)}`,
+    `$${formatDecimal(calc.fullPrice)}`,
+    `$${formatDecimal(calc.totalInterestAccrued)}`,
+    `$${formatDecimal(calc.grandTotalPaid)}`,
+    '$0',
   ])
 
   autoTable(internalDoc, {
@@ -259,11 +276,11 @@ export async function exportCustomerInvoiceToPDF(
 
   customerDoc.setDrawColor(180, 180, 180)
   customerDoc.line(14, 72, pageWidth - 14, 72)
-  customerDoc.text(`Full Price: $${calc.fullPrice.toFixed(2)}`, 14, 80)
+  customerDoc.text(`Full Price: $${formatDecimal(calc.fullPrice)}`, 14, 80)
   customerDoc.text(`Total Months: ${calc.totalMonths}`, 80, 80)
-  customerDoc.text(`Down Payment: $${calc.downPayment.toFixed(2)}`, 14, 87)
+  customerDoc.text(`Down Payment: $${formatDecimal(calc.downPayment)}`, 14, 87)
   customerDoc.text(
-    `Remain Payment: $${calc.financedPrincipal.toFixed(2)}`,
+    `Remain Payment: $${formatDecimal(calc.financedPrincipal)}`,
     80,
     87
   )
@@ -271,8 +288,8 @@ export async function exportCustomerInvoiceToPDF(
   const customerTableData = calc.customerSchedule.map((row) => [
     row.month,
     row.paymentDate,
-    `$${row.startingBalance.toFixed(2)}`,
-    `$${row.totalMonthlyPayment.toFixed(2)}`,
+    `$${formatDecimal(row.startingBalance)}`,
+    `$${formatDecimal(row.totalMonthlyPayment)}`,
   ])
 
   const tableStartY = 90
@@ -369,8 +386,8 @@ export function exportCustomerScheduleToPDF(
   const customerTableData = calc.customerSchedule.map((row) => [
     row.month,
     row.paymentDate,
-    `$${row.startingBalance.toFixed(2)}`,
-    `$${row.totalMonthlyPayment.toFixed(2)}`,
+    `$${formatDecimal(row.startingBalance)}`,
+    `$${formatDecimal(row.totalMonthlyPayment)}`,
   ])
 
   autoTable(customerDoc, {
