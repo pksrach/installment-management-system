@@ -1,9 +1,10 @@
 'use client'
 
+import Image from 'next/image'
 import { Suspense } from 'react'
 import { signIn } from 'next-auth/react'
 import { useSearchParams } from 'next/navigation'
-import { ShieldAlert, LogIn } from 'lucide-react'
+import { ShieldAlert } from 'lucide-react'
 
 function LoginContent() {
   const searchParams = useSearchParams()
@@ -12,8 +13,15 @@ function LoginContent() {
   return (
     <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
       <div className="bg-slate-800 border border-slate-700 rounded-2xl p-8 max-w-md w-full shadow-2xl text-center space-y-6">
-        <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600/20 text-blue-400 rounded-2xl mb-2">
-          <LogIn className="w-8 h-8" />
+        <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600/20 rounded-2xl mb-2">
+          <Image
+            src="/logo.ico"
+            alt="Installment Management System logo"
+            width={40}
+            height={40}
+            unoptimized
+            className="h-10 w-10 object-contain"
+          />
         </div>
 
         <h1 className="text-2xl font-bold text-white">

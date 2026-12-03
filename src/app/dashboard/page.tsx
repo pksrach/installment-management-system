@@ -29,7 +29,6 @@ import {
   FileSpreadsheet,
   FileText,
   LogOut,
-  Calculator,
   Plus,
   Save,
   Pencil,
@@ -852,7 +851,13 @@ export default function DashboardPage() {
       <header className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4 pb-8 border-b border-slate-800">
         <div>
           <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Calculator className="text-blue-500 w-7 h-7" />
+            <Image
+              src="/logo.ico"
+              alt="Installment Management System logo"
+              width={32}
+              height={32}
+              className="h-8 w-8 object-contain"
+            />
             Installment Payment System
           </h1>
           <p className="text-slate-400 text-sm">
