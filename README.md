@@ -45,10 +45,10 @@ GOOGLE_CLIENT_ID="your_google_client_id.apps.googleusercontent.com"
 GOOGLE_CLIENT_SECRET="your_google_client_secret"
 ```
 
-### 4. Push Prisma Schema to Neon Database
+### 4. Apply Prisma Migrations
 
 ```bash
-npx prisma db push
+npx prisma migrate dev
 ```
 
 ### 5. Run Development Server
@@ -71,7 +71,7 @@ To activate the user:
 2. Run the SQL command:
 
 ```sql
-UPDATE "User" SET "isActive" = true WHERE email = 'user_email@gmail.com';
+UPDATE "user" SET is_active = true WHERE email = 'user_email@gmail.com';
 ```
 
 3. The user can now log in immediately.
@@ -90,6 +90,14 @@ UPDATE "User" SET "isActive" = true WHERE email = 'user_email@gmail.com';
    - `GOOGLE_CLIENT_ID`
    - `GOOGLE_CLIENT_SECRET`
 5. Click **Deploy**.
+
+The Vercel build runs `prisma migrate deploy` before building the app. This
+applies committed migrations and creates/updates the database tables; it does
+not add sample users or installment plans. Confirm that Vercel's
+`DATABASE_URL` is set for the Production environment and points to the same
+Neon database you are inspecting, then redeploy. The app creates a user row
+when someone signs in with Google and creates installment rows when plans are
+saved, so an otherwise empty database is expected until those actions happen.
 
 `NEXTAUTH_URL` is required during the production build because NextAuth parses it
 while importing the client session provider. An empty value causes `TypeError:
