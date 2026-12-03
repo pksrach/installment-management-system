@@ -8,8 +8,9 @@ A full-stack Web Application built with **Next.js 14**, **Prisma ORM**, **Neon P
    - When a user logs in with Google for the first time, a database record is automatically created in Neon PostgreSQL with `isActive: false`.
    - The user **cannot access** the dashboard until an admin manually sets `isActive = true` in PostgreSQL.
 
-2. **Categorized Installment Financing ("Installment pay for what?"):**
-   - Built-in support for **Phone**, **Laptop**, **Computer**, **Motorbike**, and custom categories.
+2. **Database-Backed Installment Categories:**
+   - Starts with **Phone**, **Computer**, **Vehicle**, **Motorcycle**, **Bike**, and **Other**.
+   - Add, rename, and delete categories from the dashboard. Renaming updates saved plans; deleting a category used by plans requires confirmation and leaves their saved category text intact.
 
 3. **Dual Table Calculation Engine (Matching Excel Model):**
    - **Internal Accounting Table:** Full schedule displaying Principal Paid, 3% Monthly Interest Profit, Total Cost, and Ending Balance.
@@ -51,6 +52,9 @@ GOOGLE_CLIENT_SECRET="your_google_client_secret"
 npx prisma migrate dev
 ```
 
+The migration seeds the default item categories. To restore any missing defaults
+later, run `npx prisma db seed`.
+
 ### 5. Run Development Server
 
 ```bash
@@ -91,9 +95,10 @@ UPDATE "user" SET is_active = true WHERE email = 'user_email@gmail.com';
    - `GOOGLE_CLIENT_SECRET`
 5. Click **Deploy**.
 
-The Vercel build runs `prisma migrate deploy` before building the app. This
-applies committed migrations and creates/updates the database tables; it does
-not add sample users or installment plans. Confirm that Vercel's
+The Vercel build runs `prisma migrate deploy` before building the app. The
+migration creates the database tables and default categories; it does not add
+sample users or installment plans. The build does not rerun the seed command,
+so categories deleted in the dashboard stay deleted. Confirm that Vercel's
 `DATABASE_URL` is set for the Production environment and points to the same
 Neon database you are inspecting, then redeploy. The app creates a user row
 when someone signs in with Google and creates installment rows when plans are

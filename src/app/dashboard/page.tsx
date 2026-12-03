@@ -1,8 +1,15 @@
 'use client'
 
 import Image from 'next/image'
-import { useRef, useState, type FocusEvent, type MouseEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type MouseEvent,
+} from 'react'
 import { signOut, useSession } from 'next-auth/react'
+import ConfirmDialog from '@/components/ConfirmDialog'
 import { calculateInstallments, CalculationResult } from '@/lib/calculator'
 import { formatDecimal } from '@/lib/format-number'
 import {
@@ -13,7 +20,7 @@ import {
 } from '@/lib/exporter'
 import {
   Smartphone,
-  Laptop,
+  CarFront,
   Monitor,
   Bike,
   ShoppingBag,
@@ -21,12 +28,50 @@ import {
   FileText,
   LogOut,
   Calculator,
+  Plus,
+  Save,
+  Pencil,
+  Trash2,
 } from 'lucide-react'
+
+type ItemCategory = { id: string; name: string; planCount: number }
+type PendingConfirmation = {
+  title: string
+  message: string
+  confirmLabel: string
+  variant: 'primary' | 'danger'
+  cancelMessage: string
+  onConfirm: () => void
+}
+
+const categoryIcons = {
+  Phone: Smartphone,
+  Computer: Monitor,
+  Vehicle: CarFront,
+  Motorcycle: Bike,
+  Bike,
+  Other: ShoppingBag,
+}
 
 export default function DashboardPage() {
   const { data: session } = useSession()
   const lastClickedInput = useRef<HTMLInputElement | null>(null)
   const selectionIsActive = useRef(false)
+  const [categories, setCategories] = useState<ItemCategory[]>([])
+  const [categoryToAdd, setCategoryToAdd] = useState('')
+  const [categoryError, setCategoryError] = useState('')
+  const [categoryMessage, setCategoryMessage] = useState('')
+  const [categoryLoading, setCategoryLoading] = useState(true)
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
+    null
+  )
+  const [editedCategoryName, setEditedCategoryName] = useState('')
+  const [busyCategoryId, setBusyCategoryId] = useState<string | null>(null)
+  const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(
+    null
+  )
+  const [saveMessage, setSaveMessage] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
 
   const handleInputClick = (event: MouseEvent<HTMLDivElement>) => {
     const input = event.target
@@ -51,7 +96,6 @@ export default function DashboardPage() {
 
   // Inputs
   const [itemCategory, setItemCategory] = useState<string>('Phone')
-  const [customCategory, setCustomCategory] = useState<string>('')
   const [itemDescription, setItemDescription] = useState<string>(
     'iPhone 17 Pro Max 512GB (LL/A)'
   )
@@ -67,8 +111,33 @@ export default function DashboardPage() {
   const [payerName, setPayerName] = useState<string>('')
   const [payerIdCardNumber, setPayerIdCardNumber] = useState<string>('')
 
-  const activeCategory =
-    itemCategory === 'Other' ? customCategory || 'General Item' : itemCategory
+  useEffect(() => {
+    const loadCategories = async () => {
+      try {
+        const response = await fetch('/api/item-categories')
+        const data = await response.json()
+        if (!response.ok) {
+          throw new Error(data.error || 'Unable to load categories')
+        }
+        setCategories(data)
+        setItemCategory((current) =>
+          data.some((category: { name: string }) => category.name === current)
+            ? current
+            : (data[0]?.name ?? '')
+        )
+      } catch (error) {
+        setCategoryError(
+          error instanceof Error ? error.message : 'Unable to load categories'
+        )
+      } finally {
+        setCategoryLoading(false)
+      }
+    }
+
+    void loadCategories()
+  }, [])
+
+  const activeCategory = itemCategory
 
   // Calculation state
   const calculation: CalculationResult = calculateInstallments(
@@ -79,6 +148,213 @@ export default function DashboardPage() {
     customMonthlyPayment ? parseFloat(customMonthlyPayment) : undefined,
     paymentStartDate
   )
+
+  const addCategory = async () => {
+    setCategoryError('')
+    setCategoryMessage('')
+    try {
+      const response = await fetch('/api/item-categories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: categoryToAdd }),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data.error || 'Unable to add category')
+      }
+      setCategories((current) =>
+        [...current, data].sort((a, b) => a.name.localeCompare(b.name))
+      )
+      setItemCategory(data.name)
+      setCategoryToAdd('')
+    } catch (error) {
+      setCategoryError(
+        error instanceof Error ? error.message : 'Unable to add category'
+      )
+    }
+  }
+
+  const startEditingCategory = (category: ItemCategory) => {
+    setCategoryError('')
+    setCategoryMessage('')
+    setEditingCategoryId(category.id)
+    setEditedCategoryName(category.name)
+  }
+
+  const saveCategoryUpdate = async (category: ItemCategory, name: string) => {
+    setBusyCategoryId(category.id)
+    setCategoryError('')
+    setCategoryMessage('')
+    try {
+      const response = await fetch(
+        `/api/item-categories/${encodeURIComponent(category.id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        }
+      )
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data.error || 'Unable to update category')
+      }
+
+      setCategories((current) =>
+        current.map((item) =>
+          item.id === category.id
+            ? {
+                ...item,
+                name: data.name,
+                planCount: data.updatedPlanCount,
+              }
+            : item
+        )
+      )
+      setItemCategory((current) =>
+        current === category.name ? data.name : current
+      )
+      setCategoryMessage(
+        data.updatedPlanCount > 0
+          ? `Category updated. ${data.updatedPlanCount} saved installment plan(s) were updated too.`
+          : 'Category updated.'
+      )
+      setEditingCategoryId(null)
+    } catch (error) {
+      setCategoryError(
+        error instanceof Error ? error.message : 'Unable to update category'
+      )
+    } finally {
+      setBusyCategoryId(null)
+    }
+  }
+
+  const updateCategory = (category: ItemCategory) => {
+    const name = editedCategoryName.trim()
+    if (name === category.name) {
+      setEditingCategoryId(null)
+      setCategoryMessage('No category changes to save.')
+      return
+    }
+
+    setConfirmation({
+      title: 'Confirm category update',
+      message: `Save "${category.name}" as "${name}"? ${category.planCount} existing installment plan(s) will also be updated.`,
+      confirmLabel: 'Save changes',
+      variant: 'primary',
+      cancelMessage: 'Category update canceled.',
+      onConfirm: () => {
+        void saveCategoryUpdate(category, name)
+      },
+    })
+  }
+
+  const performCategoryDelete = async (
+    category: ItemCategory,
+    confirmUsed: boolean
+  ) => {
+    setBusyCategoryId(category.id)
+    setCategoryError('')
+    setCategoryMessage('')
+    try {
+      const url = `/api/item-categories/${encodeURIComponent(category.id)}`
+      const response = await fetch(
+        confirmUsed ? `${url}?confirmUsed=true` : url,
+        { method: 'DELETE' }
+      )
+      const data = await response.json()
+
+      if (response.status === 409 && data.confirmationRequired) {
+        setConfirmation({
+          title: 'Category is in use',
+          message: `${data.error} Existing installment plans will keep "${category.name}" as their saved category.`,
+          confirmLabel: 'Delete category',
+          variant: 'danger',
+          cancelMessage: 'Category deletion canceled.',
+          onConfirm: () => {
+            void performCategoryDelete(category, true)
+          },
+        })
+        return
+      }
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Unable to delete category')
+      }
+
+      const remainingCategories = categories.filter(
+        (item) => item.id !== category.id
+      )
+      setCategories(remainingCategories)
+      setItemCategory((current) =>
+        current === category.name
+          ? (remainingCategories[0]?.name ?? '')
+          : current
+      )
+      setCategoryMessage(
+        data.planCount > 0
+          ? `Category deleted. ${data.planCount} existing plan(s) still show "${category.name}" in saved history.`
+          : 'Category deleted.'
+      )
+    } catch (error) {
+      setCategoryError(
+        error instanceof Error ? error.message : 'Unable to delete category'
+      )
+    } finally {
+      setBusyCategoryId(null)
+    }
+  }
+
+  const deleteCategory = (category: ItemCategory) => {
+    const message =
+      category.planCount > 0
+        ? `This category is used by ${category.planCount} installment plan(s). Existing plans will keep "${category.name}" as their saved category.`
+        : `Delete the "${category.name}" category?`
+
+    setConfirmation({
+      title: 'Confirm category deletion',
+      message,
+      confirmLabel: 'Delete category',
+      variant: 'danger',
+      cancelMessage: 'Category deletion canceled.',
+      onConfirm: () => {
+        void performCategoryDelete(category, category.planCount > 0)
+      },
+    })
+  }
+
+  const saveInstallment = async () => {
+    setIsSaving(true)
+    setSaveMessage('')
+    try {
+      const response = await fetch('/api/installments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          itemCategory,
+          itemDescription,
+          fullPrice,
+          downPayment,
+          monthlyInterestRate,
+          totalMonths,
+          customMonthlyPayment: customMonthlyPayment
+            ? parseFloat(customMonthlyPayment)
+            : null,
+          paymentStartDate: paymentStartDate || null,
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data.error || 'Unable to save installment')
+      }
+      setSaveMessage('Installment saved to the database.')
+    } catch (error) {
+      setSaveMessage(
+        error instanceof Error ? error.message : 'Unable to save installment'
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }
 
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 p-4 md:p-8">
@@ -141,38 +417,139 @@ export default function DashboardPage() {
               Item Category (&quot;Installment pay for what?&quot;)
             </label>
             <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: 'Phone', label: 'Phone', icon: Smartphone },
-                { id: 'Laptop', label: 'Laptop', icon: Laptop },
-                { id: 'Computer', label: 'Computer', icon: Monitor },
-                { id: 'Motorbike', label: 'Motorbike', icon: Bike },
-                { id: 'Other', label: 'Other', icon: ShoppingBag },
-              ].map((cat) => {
-                const Icon = cat.icon
+              {categories.map((category) => {
+                const Icon =
+                  categoryIcons[category.name as keyof typeof categoryIcons] ??
+                  ShoppingBag
                 return (
-                  <button
-                    key={cat.id}
-                    onClick={() => setItemCategory(cat.id)}
-                    className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-xs font-medium transition ${
-                      itemCategory === cat.id
-                        ? 'bg-blue-600 border-blue-500 text-white shadow-lg'
-                        : 'bg-slate-900/50 border-slate-700 text-slate-400 hover:border-slate-600'
+                  <div
+                    key={category.id}
+                    className={`min-w-0 overflow-hidden rounded-xl border ${
+                      itemCategory === category.name
+                        ? 'border-blue-500 bg-blue-600/10'
+                        : 'border-slate-700 bg-slate-900/50'
                     }`}
                   >
-                    <Icon className="w-4 h-4 mb-1" />
-                    <span>{cat.label}</span>
-                  </button>
+                    {editingCategoryId === category.id ? (
+                      <div className="space-y-2 p-2">
+                        <input
+                          type="text"
+                          value={editedCategoryName}
+                          maxLength={80}
+                          onChange={(event) =>
+                            setEditedCategoryName(event.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-600 bg-slate-900 p-2 text-xs text-white focus:border-blue-500 focus:outline-none"
+                          aria-label={`Rename ${category.name}`}
+                        />
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateCategory(category)}
+                            disabled={
+                              !editedCategoryName.trim() ||
+                              busyCategoryId === category.id
+                            }
+                            className="flex-1 rounded bg-blue-600 px-2 py-1 text-[10px] text-white disabled:opacity-50"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCategoryId(null)}
+                            className="flex-1 rounded bg-slate-700 px-2 py-1 text-[10px] text-white"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setItemCategory(category.name)}
+                          className={`flex w-full flex-col items-center justify-center p-2.5 text-xs font-medium transition ${
+                            itemCategory === category.name
+                              ? 'text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <Icon className="mb-1 h-4 w-4" />
+                          <span className="max-w-full truncate">
+                            {category.name}
+                          </span>
+                        </button>
+                        <div
+                          className={`flex items-center justify-between border-t px-2 py-1 ${
+                            itemCategory === category.name
+                              ? 'border-blue-500/40'
+                              : 'border-slate-700'
+                          }`}
+                        >
+                          <span className="text-[9px] text-slate-500">
+                            {category.planCount} plan
+                            {category.planCount === 1 ? '' : 's'}
+                          </span>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              title={`Edit ${category.name}`}
+                              aria-label={`Edit ${category.name}`}
+                              onClick={() => startEditingCategory(category)}
+                              disabled={busyCategoryId === category.id}
+                              className="rounded p-1 text-slate-400 hover:text-blue-400 disabled:opacity-50"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              title={`Delete ${category.name}`}
+                              aria-label={`Delete ${category.name}`}
+                              onClick={() => deleteCategory(category)}
+                              disabled={busyCategoryId === category.id}
+                              className="rounded p-1 text-slate-400 hover:text-red-400 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 )
               })}
             </div>
-            {itemCategory === 'Other' && (
+            {categoryLoading && (
+              <p className="text-xs text-slate-400">Loading categories...</p>
+            )}
+            <div className="flex gap-2 pt-1">
               <input
                 type="text"
-                placeholder="Enter custom category..."
-                value={customCategory}
-                onChange={(e) => setCustomCategory(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500 mt-2"
+                placeholder="Add a category..."
+                value={categoryToAdd}
+                maxLength={80}
+                onChange={(e) => setCategoryToAdd(e.target.value)}
+                className="min-w-0 flex-1 bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
               />
+              <button
+                type="button"
+                onClick={addCategory}
+                disabled={!categoryToAdd.trim()}
+                className="flex items-center gap-1 rounded-xl bg-slate-700 px-3 text-xs font-medium text-white hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" />
+                Add
+              </button>
+            </div>
+            {categoryError && (
+              <p role="alert" className="text-xs text-red-400">
+                {categoryError}
+              </p>
+            )}
+            {categoryMessage && (
+              <p role="status" className="text-xs text-emerald-400">
+                {categoryMessage}
+              </p>
             )}
           </div>
 
@@ -350,6 +727,24 @@ export default function DashboardPage() {
 
           {/* Export Buttons */}
           <div className="pt-2 flex flex-col gap-2">
+            <button
+              onClick={saveInstallment}
+              disabled={isSaving || !itemCategory}
+              className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-medium p-3 rounded-xl transition shadow-lg text-sm"
+            >
+              <Save className="w-4 h-4" />
+              <span>
+                {isSaving ? 'Saving...' : 'Save Installment to Database'}
+              </span>
+            </button>
+            {saveMessage && (
+              <p
+                role="status"
+                className={`text-xs ${saveMessage.includes('saved') ? 'text-emerald-400' : 'text-red-400'}`}
+              >
+                {saveMessage}
+              </p>
+            )}
             <button
               onClick={() =>
                 exportToExcel(calculation, activeCategory, itemDescription)
@@ -551,6 +946,23 @@ export default function DashboardPage() {
           </div>
         </div>
       </main>
+      {confirmation && (
+        <ConfirmDialog
+          title={confirmation.title}
+          message={confirmation.message}
+          confirmLabel={confirmation.confirmLabel}
+          variant={confirmation.variant}
+          onCancel={() => {
+            setConfirmation(null)
+            setCategoryMessage(confirmation.cancelMessage)
+          }}
+          onConfirm={() => {
+            const confirmAction = confirmation.onConfirm
+            setConfirmation(null)
+            confirmAction()
+          }}
+        />
+      )}
     </div>
   )
 }
