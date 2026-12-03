@@ -10,11 +10,13 @@ A full-stack Web Application built with **Next.js 14**, **Prisma ORM**, **Neon P
 
 2. **Database-Backed Installment Categories:**
    - Starts with **Phone**, **Computer**, **Vehicle**, **Motorcycle**, **Bike**, and **Other**.
-   - Add, rename, and delete categories from the dashboard. Renaming updates saved plans; deleting a category used by plans requires confirmation and leaves their saved category text intact.
+   - Add, rename, delete, and drag to reorder categories from the dashboard. Category order is saved in PostgreSQL. Renaming updates saved plans; deleting a category used by plans requires confirmation and leaves their saved category text intact.
+   - Create and update installment plans with item, payment, invoice, and payer details. Select any saved plan to load its form values and view both payment schedules.
+   - Schedules and payments are saved in PostgreSQL. Record scheduled payments in full or pay off the outstanding principal at once (waiving future interest); paid and settled rows are crossed out in both schedules. Plan edits are locked after the first payment to preserve payment history.
 
 3. **Dual Table Calculation Engine (Matching Excel Model):**
    - **Internal Accounting Table:** Full schedule displaying Principal Paid, 3% Monthly Interest Profit, Total Cost, and Ending Balance.
-   - **Customer Payment Table:** Simplified view containing **ONLY Month, Starting Balance, and Total Monthly Payment**.
+   - **Customer Payment Table:** Simplified view of month, payment date, starting balance, total payment, and payment status.
 
 4. **Multi-Format Export:**
    - One-click export to **Excel (.XLSX)** containing both tabs.

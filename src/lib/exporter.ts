@@ -11,6 +11,32 @@ export interface ReceiptDetails {
   sellerName: string
 }
 
+export interface ExportPaymentStatus {
+  isPaid: boolean
+  paymentDate?: string
+}
+
+function strikeThroughPaidCell(
+  doc: jsPDF,
+  paymentStatuses: ExportPaymentStatus[],
+  data: {
+    section: string
+    row: { index: number }
+    cell: { x: number; y: number; width: number; height: number }
+  }
+) {
+  if (data.section !== 'body' || !paymentStatuses[data.row.index]?.isPaid) {
+    return
+  }
+
+  const y = data.cell.y + data.cell.height / 2
+  doc.saveGraphicsState()
+  doc.setDrawColor(120, 120, 120)
+  doc.setLineWidth(0.35)
+  doc.line(data.cell.x + 1, y, data.cell.x + data.cell.width - 1, y)
+  doc.restoreGraphicsState()
+}
+
 function formatExcelNumbers(sheet: XLSX.WorkSheet) {
   for (const address of Object.keys(sheet)) {
     if (address.startsWith('!')) continue
@@ -41,7 +67,8 @@ async function loadLogoDataUrl() {
 export function exportToExcel(
   calc: CalculationResult,
   itemCategory: string,
-  itemDescription: string
+  itemDescription: string,
+  paymentStatuses: ExportPaymentStatus[] = []
 ) {
   const wb = XLSX.utils.book_new()
 
@@ -67,9 +94,9 @@ export function exportToExcel(
       'Total Cost ($)',
       'Ending Balance ($)',
     ],
-    ...calc.mainSchedule.map((row) => [
+    ...calc.mainSchedule.map((row, index) => [
       row.month,
-      row.paymentDate,
+      paymentStatuses[index]?.paymentDate ?? row.paymentDate,
       row.startingBalance,
       row.totalPayment,
       row.principalPaid,
@@ -108,9 +135,9 @@ export function exportToExcel(
       'Starting Balance ($)',
       'Total Monthly Payment ($)',
     ],
-    ...calc.customerSchedule.map((row) => [
+    ...calc.customerSchedule.map((row, index) => [
       row.month,
-      row.paymentDate,
+      paymentStatuses[index]?.paymentDate ?? row.paymentDate,
       row.startingBalance,
       row.totalMonthlyPayment,
     ]),
@@ -129,44 +156,45 @@ export function exportToExcel(
 export function exportInternalAccountingToPDF(
   calc: CalculationResult,
   itemCategory: string,
-  itemDescription: string
+  itemDescription: string,
+  paymentStatuses: ExportPaymentStatus[] = []
 ) {
   const filePrefix = itemCategory.replaceAll(' ', '_')
   const internalDoc = new jsPDF({ orientation: 'landscape' })
 
   internalDoc.setFontSize(16)
-  internalDoc.text('INTERNAL ACCOUNTING SCHEDULE', 14, 18)
+  internalDoc.text('INTERNAL ACCOUNTING SCHEDULE', 14, 16)
 
   internalDoc.setFontSize(10)
-  internalDoc.text(`Item Category: ${itemCategory}`, 14, 26)
-  internalDoc.text(`Description: ${itemDescription}`, 14, 32)
-  internalDoc.text(`Full Price: $${formatDecimal(calc.fullPrice)}`, 14, 40)
-  internalDoc.text(`Down Payment: $${formatDecimal(calc.downPayment)}`, 14, 46)
+  internalDoc.text(`Item Category: ${itemCategory}`, 14, 24)
+  internalDoc.text(`Description: ${itemDescription}`, 14, 30)
+  internalDoc.text(`Full Price: $${formatDecimal(calc.fullPrice)}`, 14, 38)
+  internalDoc.text(`Down Payment: $${formatDecimal(calc.downPayment)}`, 14, 44)
   internalDoc.text(
     `Interest Rate: ${formatDecimal(calc.monthlyInterestRate * 100)}% / month`,
     14,
-    52
+    50
   )
-  internalDoc.text(`Total Months: ${calc.totalMonths}`, 14, 58)
+  internalDoc.text(`Total Months: ${calc.totalMonths}`, 14, 56)
   internalDoc.text(
     `Financed Amount: $${formatDecimal(calc.financedPrincipal)}`,
     150,
-    40
+    38
   )
   internalDoc.text(
     `Monthly Payment: $${formatDecimal(calc.roundedPmt)}`,
     150,
-    46
+    44
   )
   internalDoc.text(
     `Total Interest Earned: $${formatDecimal(calc.totalInterestAccrued)}`,
     150,
-    52
+    50
   )
 
-  const internalTableData = calc.mainSchedule.map((row) => [
+  const internalTableData = calc.mainSchedule.map((row, index) => [
     row.month,
-    row.paymentDate,
+    paymentStatuses[index]?.paymentDate ?? row.paymentDate,
     `$${formatDecimal(row.startingBalance)}`,
     `$${formatDecimal(row.totalPayment)}`,
     `$${formatDecimal(row.principalPaid)}`,
@@ -186,7 +214,8 @@ export function exportInternalAccountingToPDF(
   ])
 
   autoTable(internalDoc, {
-    startY: 72,
+    startY: 64,
+    margin: { top: 8, right: 14, bottom: 5, left: 14 },
     head: [
       [
         'Month',
@@ -219,6 +248,8 @@ export function exportInternalAccountingToPDF(
         data.cell.styles.fontStyle = 'bold'
       }
     },
+    didDrawCell: (data) =>
+      strikeThroughPaidCell(internalDoc, paymentStatuses, data),
   })
 
   internalDoc.save(`${filePrefix}_Internal_Accounting.pdf`)
@@ -228,7 +259,8 @@ export async function exportCustomerInvoiceToPDF(
   calc: CalculationResult,
   itemCategory: string,
   itemDescription: string,
-  receiptDetails: ReceiptDetails
+  receiptDetails: ReceiptDetails,
+  paymentStatuses: ExportPaymentStatus[] = []
 ) {
   const filePrefix = itemCategory.replaceAll(' ', '_')
   const customerDoc = new jsPDF({ orientation: 'portrait', format: 'a5' })
@@ -248,73 +280,86 @@ export async function exportCustomerInvoiceToPDF(
   customerDoc.setFont('helvetica', 'bold')
   customerDoc.setFontSize(13)
   customerDoc.setTextColor(120, 78, 18)
-  customerDoc.text('RT PHONE HOUSE', pageWidth / 2, 34, { align: 'center' })
+  customerDoc.text('RT PHONE HOUSE', pageWidth / 2, 32, { align: 'center' })
   customerDoc.setFont('helvetica', 'normal')
   customerDoc.setFontSize(7)
   customerDoc.setTextColor(70, 70, 70)
   customerDoc.text(
     `Address: Borey Piphup Thmey 1, St 15, Home No. 241, Chomkar Daung, Phnom Penh`,
     pageWidth / 2,
-    39,
+    37,
     { align: 'center' }
   )
-  customerDoc.text(`Phone Number: 069 30 6267`, pageWidth / 2, 43, {
+  customerDoc.text(`Phone Number: 069 30 6267`, pageWidth / 2, 41, {
     align: 'center',
   })
 
   customerDoc.setTextColor(0, 0, 0)
   customerDoc.setFont('helvetica', 'bold')
   customerDoc.setFontSize(10)
-  customerDoc.text('PAYMENT RECEIPT INSTALLMENT', pageWidth / 2, 52, {
+  customerDoc.text('PAYMENT RECEIPT INSTALLMENT', pageWidth / 2, 49, {
     align: 'center',
   })
 
   customerDoc.setFont('helvetica', 'normal')
   customerDoc.setFontSize(8)
-  customerDoc.text(`Issue Date: ${receiptDetails.issueDate || '-'}`, 14, 59)
-  customerDoc.text(`Description: ${itemCategory} - ${itemDescription}`, 14, 66)
+  const issueDateY = 55
+  customerDoc.text(
+    `Issue Date: ${receiptDetails.issueDate || '-'}`,
+    14,
+    issueDateY
+  )
+  const descriptionY = issueDateY + 7
+  const descriptionLines = customerDoc.splitTextToSize(
+    `Description: ${itemCategory} - ${itemDescription}`,
+    pageWidth - 28
+  )
+  customerDoc.text(descriptionLines, 14, descriptionY)
 
+  const descriptionBottomY = descriptionY + (descriptionLines.length - 1) * 4
+  const dividerY = descriptionBottomY + 5
   customerDoc.setDrawColor(180, 180, 180)
-  customerDoc.line(14, 72, pageWidth - 14, 72)
-  customerDoc.text(`Full Price: $${formatDecimal(calc.fullPrice)}`, 14, 80)
-  customerDoc.text(`Total Months: ${calc.totalMonths}`, 80, 80)
-  customerDoc.text(`Down Payment: $${formatDecimal(calc.downPayment)}`, 14, 87)
+  customerDoc.line(14, dividerY, pageWidth - 14, dividerY)
+  const priceY = dividerY + 7
+  const downPaymentY = priceY + 6
+  customerDoc.text(`Full Price: $${formatDecimal(calc.fullPrice)}`, 14, priceY)
+  customerDoc.text(`Total Months: ${calc.totalMonths}`, 80, priceY)
+  customerDoc.text(
+    `Down Payment: $${formatDecimal(calc.downPayment)}`,
+    14,
+    downPaymentY
+  )
   customerDoc.text(
     `Remain Payment: $${formatDecimal(calc.financedPrincipal)}`,
     80,
-    87
+    downPaymentY
   )
 
-  const customerTableData = calc.customerSchedule.map((row) => [
+  const customerTableData = calc.customerSchedule.map((row, index) => [
     row.month,
-    row.paymentDate,
+    paymentStatuses[index]?.paymentDate ?? row.paymentDate,
     `$${formatDecimal(row.startingBalance)}`,
     `$${formatDecimal(row.totalMonthlyPayment)}`,
   ])
 
-  const tableStartY = 90
+  const tableStartY = downPaymentY + 2
   const tableRowCount = customerTableData.length + 1
   const footerBottomMargin = 8
-  const footerHeight = 45
-  const maximumFooterTop = pageHeight - footerHeight - footerBottomMargin
-  const availableTableHeight = maximumFooterTop - tableStartY - 2
-  const rowHeight = availableTableHeight / tableRowCount
   const compactTable = tableRowCount > 12
   const tableFontSize = compactTable ? 6.5 : 8
   const tableCellPadding = compactTable ? 0.25 : 0.5
 
   autoTable(customerDoc, {
     startY: tableStartY,
+    margin: { top: 8, right: 14, bottom: footerBottomMargin, left: 14 },
     head: [
       ['Month', 'Payment Date', 'Starting Balance', 'Total Monthly Payment'],
     ],
     body: customerTableData,
     theme: 'grid',
-    pageBreak: 'avoid',
     styles: {
       fontSize: tableFontSize,
       cellPadding: tableCellPadding,
-      minCellHeight: rowHeight,
       halign: 'center',
       valign: 'middle',
     },
@@ -322,34 +367,47 @@ export async function exportCustomerInvoiceToPDF(
       fillColor: [47, 85, 151],
       fontSize: tableFontSize,
       cellPadding: tableCellPadding,
-      minCellHeight: rowHeight,
       halign: 'center',
       valign: 'middle',
     },
+    didDrawCell: (data) =>
+      strikeThroughPaidCell(customerDoc, paymentStatuses, data),
   })
 
   const tableEndY = (customerDoc as jsPDF & { lastAutoTable: Table })
     .lastAutoTable.finalY
-  const footerTop = Math.min(maximumFooterTop, tableEndY + 4)
   const columnGap = 12
   const columnWidth = (pageWidth - 28 - columnGap) / 2
   const rightColumnX = 14 + columnWidth + columnGap
 
   customerDoc.setFontSize(8)
+  customerDoc.setFont('helvetica', 'normal')
+  const payerNameLines = customerDoc.splitTextToSize(
+    `Payer Name: ${receiptDetails.payerName || '-'}`,
+    columnWidth - 2
+  )
+  const payerIdLines = customerDoc.splitTextToSize(
+    `ID/Passport Number: ${receiptDetails.payerIdCardNumber || '-'}`,
+    columnWidth - 2
+  )
+  const payerDetailsLineCount = Math.max(
+    payerNameLines.length,
+    payerIdLines.length
+  )
+  const footerHeight = 38 + payerDetailsLineCount * 4
+  const footerCandidateTop = tableEndY + 4
+  const needsFooterPage =
+    footerCandidateTop + footerHeight > pageHeight - footerBottomMargin
+  if (needsFooterPage) customerDoc.addPage()
+  const footerTop = needsFooterPage ? 12 : footerCandidateTop
+
   customerDoc.setFont('helvetica', 'bold')
-  customerDoc.text('INSTALLMENT PAYER', 14, footerTop + 8)
+  customerDoc.text('INSTALLMENT PAYER', 14, footerTop + 7)
   // customerDoc.text('SELLER', rightColumnX, footerTop)
   customerDoc.setFont('helvetica', 'normal')
-  customerDoc.text(
-    `Payer Name: ${receiptDetails.payerName || '-'}`,
-    14,
-    footerTop + 15
-  )
-  customerDoc.text(
-    `ID/Passport Number: ${receiptDetails.payerIdCardNumber || '-'}`,
-    rightColumnX,
-    footerTop + 15
-  )
+  const payerDetailsY = footerTop + 14
+  customerDoc.text(payerNameLines, 14, payerDetailsY)
+  customerDoc.text(payerIdLines, rightColumnX, payerDetailsY)
   // customerDoc.text(
   //   `Name: ${receiptDetails.sellerName || 'RT Phone House'}`,
   //   rightColumnX,
@@ -358,11 +416,13 @@ export async function exportCustomerInvoiceToPDF(
 
   customerDoc.setFont('helvetica', 'bold')
   customerDoc.setFontSize(7)
-  customerDoc.text("Installment payer's fingerprint", 14, footerTop + 23)
-  customerDoc.text("Seller's fingerprint", rightColumnX, footerTop + 23)
+  const fingerprintLabelY = payerDetailsY + payerDetailsLineCount * 4 + 2
+  customerDoc.text("Installment payer's fingerprint", 14, fingerprintLabelY)
+  customerDoc.text("Seller's fingerprint", rightColumnX, fingerprintLabelY)
   customerDoc.setFont('helvetica', 'normal')
-  customerDoc.rect(14, footerTop + 27, columnWidth, 18)
-  customerDoc.rect(rightColumnX, footerTop + 27, columnWidth, 18)
+  const fingerprintBoxY = fingerprintLabelY + 4
+  customerDoc.rect(14, fingerprintBoxY, columnWidth, 18)
+  customerDoc.rect(rightColumnX, fingerprintBoxY, columnWidth, 18)
 
   customerDoc.save(`${filePrefix}_Customer_Receipt.pdf`)
 }
@@ -370,7 +430,8 @@ export async function exportCustomerInvoiceToPDF(
 export function exportCustomerScheduleToPDF(
   calc: CalculationResult,
   itemCategory: string,
-  itemDescription: string
+  itemDescription: string,
+  paymentStatuses: ExportPaymentStatus[] = []
 ) {
   const filePrefix = itemCategory.replaceAll(' ', '_')
   const customerDoc = new jsPDF({ orientation: 'portrait', format: 'a5' })
@@ -383,15 +444,24 @@ export function exportCustomerScheduleToPDF(
   customerDoc.setFontSize(8)
   customerDoc.text(`Description: ${itemCategory} - ${itemDescription}`, 14, 28)
 
-  const customerTableData = calc.customerSchedule.map((row) => [
+  const customerTableData = calc.customerSchedule.map((row, index) => [
     row.month,
-    row.paymentDate,
+    paymentStatuses[index]?.paymentDate ?? row.paymentDate,
     `$${formatDecimal(row.startingBalance)}`,
     `$${formatDecimal(row.totalMonthlyPayment)}`,
   ])
+  const tableStartY = 32
+  const pageHeight = customerDoc.internal.pageSize.getHeight()
+  const bottomMargin = 5
+  const availableTableHeight = pageHeight - tableStartY - bottomMargin
+  const minCellHeight = Math.min(
+    8,
+    availableTableHeight / (customerTableData.length + 1)
+  )
 
   autoTable(customerDoc, {
-    startY: 36,
+    startY: tableStartY,
+    margin: { top: 8, right: 14, bottom: bottomMargin, left: 14 },
     head: [
       ['Month', 'Payment Date', 'Starting Balance', 'Total Monthly Payment'],
     ],
@@ -400,14 +470,18 @@ export function exportCustomerScheduleToPDF(
     styles: {
       fontSize: 6.5,
       cellPadding: 1.5,
+      minCellHeight,
       halign: 'center',
       valign: 'middle',
     },
     headStyles: {
       fillColor: [47, 85, 151],
+      minCellHeight,
       halign: 'center',
       valign: 'middle',
     },
+    didDrawCell: (data) =>
+      strikeThroughPaidCell(customerDoc, paymentStatuses, data),
   })
 
   customerDoc.save(`${filePrefix}_Customer_Schedule.pdf`)

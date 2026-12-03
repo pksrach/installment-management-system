@@ -24,8 +24,8 @@ export async function GET() {
 
   const [categories, planCounts] = await Promise.all([
     prisma.itemCategory.findMany({
-      orderBy: { name: 'asc' },
-      select: { id: true, name: true },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { name: 'asc' }],
+      select: { id: true, name: true, sortOrder: true },
     }),
     prisma.installmentPlan.groupBy({
       by: ['itemCategory'],
@@ -86,9 +86,12 @@ export async function POST(request: Request) {
   }
 
   try {
+    const currentOrder = await prisma.itemCategory.aggregate({
+      _max: { sortOrder: true },
+    })
     const category = await prisma.itemCategory.create({
-      data: { name },
-      select: { id: true, name: true },
+      data: { name, sortOrder: (currentOrder._max.sortOrder ?? -1) + 1 },
+      select: { id: true, name: true, sortOrder: true },
     })
     return NextResponse.json({ ...category, planCount: 0 }, { status: 201 })
   } catch (error) {

@@ -72,25 +72,72 @@ model VerificationToken {
 model ItemCategory {
   id        String   @id @default(uuid()) @db.Uuid
   name      String   @unique
+  sortOrder Int      @default(0) @map("sort_order")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@map("item_category")
 }
 
 model InstallmentPlan {
-  id                  String   @id @default(uuid()) @db.Uuid
-  userId              String   @map("user_id") @db.Uuid
-  itemCategory        String   @map("item_category") // e.g., Phone, Laptop, Computer, Motorbike
-  itemDescription     String   @map("item_description") // e.g., iPhone 17 Pro Max 512GB (LL/A)
-  fullPrice           Float    @map("full_price") // e.g., 1500
-  downPayment         Float    @map("down_payment") // e.g., 500
-  financedPrincipal   Float    @map("financed_principal") // e.g., 1000
-  monthlyInterestRate Float    @map("monthly_interest_rate") // e.g., 0.03
-  totalMonths         Int      @map("total_months") // e.g., 8
-  monthlyPayment      Float    @map("monthly_payment") // e.g., 143
-  createdAt           DateTime @default(now()) @map("created_at")
+  id                   String    @id @default(uuid()) @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  itemCategory         String    @map("item_category") // e.g., Phone, Laptop, Computer, Motorbike
+  itemDescription      String    @map("item_description") // e.g., iPhone 17 Pro Max 512GB (LL/A)
+  fullPrice            Float     @map("full_price") // e.g., 1500
+  downPayment          Float     @map("down_payment") // e.g., 500
+  financedPrincipal    Float     @map("financed_principal") // e.g., 1000
+  monthlyInterestRate  Float     @map("monthly_interest_rate") // e.g., 0.03
+  totalMonths          Int       @map("total_months") // e.g., 8
+  monthlyPayment       Float     @map("monthly_payment") // e.g., 143
+  customMonthlyPayment Float?    @map("custom_monthly_payment")
+  paymentStartDate     DateTime? @map("payment_start_date") @db.Date
+  invoiceIssueDate     DateTime? @map("invoice_issue_date") @db.Date
+  payerName            String?   @map("payer_name")
+  payerIdCardNumber    String?   @map("payer_id_card_number")
+  createdAt            DateTime  @default(now()) @map("created_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user            User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduleEntries InstallmentScheduleEntry[]
+  payments        InstallmentPayment[]
 
   @@map("installment_plan")
+}
+
+model InstallmentScheduleEntry {
+  id                String    @id @default(uuid()) @db.Uuid
+  installmentPlanId String    @map("installment_plan_id") @db.Uuid
+  monthIndex        Int       @map("month_index")
+  monthLabel        String    @map("month_label")
+  paymentDate       DateTime? @map("payment_date") @db.Date
+  startingBalance   Float     @map("starting_balance")
+  totalPayment      Float     @map("total_payment")
+  principalPaid     Float     @map("principal_paid")
+  interestPaid      Float     @map("interest_paid")
+  totalMonthCost    Float     @map("total_month_cost")
+  endingBalance     Float     @map("ending_balance")
+  isPaid            Boolean   @default(false) @map("is_paid")
+  paidAt            DateTime? @map("paid_at") @db.Date
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  installmentPlan InstallmentPlan     @relation(fields: [installmentPlanId], references: [id], onDelete: Cascade)
+  payment         InstallmentPayment?
+
+  @@unique([installmentPlanId, monthIndex])
+  @@map("installment_schedule_entry")
+}
+
+model InstallmentPayment {
+  id                String   @id @default(uuid()) @db.Uuid
+  installmentPlanId String   @map("installment_plan_id") @db.Uuid
+  scheduleEntryId   String?  @unique @map("schedule_entry_id") @db.Uuid
+  amount            Float
+  paymentDate       DateTime @map("payment_date") @db.Date
+  paymentType       String   @map("payment_type")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  installmentPlan InstallmentPlan           @relation(fields: [installmentPlanId], references: [id], onDelete: Cascade)
+  scheduleEntry   InstallmentScheduleEntry? @relation(fields: [scheduleEntryId], references: [id], onDelete: SetNull)
+
+  @@index([installmentPlanId])
+  @@map("installment_payment")
 }

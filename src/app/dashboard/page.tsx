@@ -2,6 +2,7 @@
 
 import Image from 'next/image'
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -17,6 +18,7 @@ import {
   exportCustomerInvoiceToPDF,
   exportInternalAccountingToPDF,
   exportToExcel,
+  type ExportPaymentStatus,
 } from '@/lib/exporter'
 import {
   Smartphone,
@@ -34,13 +36,58 @@ import {
   Trash2,
 } from 'lucide-react'
 
-type ItemCategory = { id: string; name: string; planCount: number }
+type ItemCategory = {
+  id: string
+  name: string
+  planCount: number
+  sortOrder: number
+}
+type SavedScheduleEntry = {
+  id: string
+  monthIndex: number
+  monthLabel: string
+  paymentDate: string | null
+  startingBalance: number
+  totalPayment: number
+  principalPaid: number
+  interestPaid: number
+  totalMonthCost: number
+  endingBalance: number
+  isPaid: boolean
+  paidAt: string | null
+}
+type InstallmentPayment = {
+  id: string
+  scheduleEntryId: string | null
+  amount: number
+  paymentDate: string
+  paymentType: 'INSTALLMENT' | 'PAYOFF'
+}
+type SavedInstallment = {
+  id: string
+  itemCategory: string
+  itemDescription: string
+  fullPrice: number
+  downPayment: number
+  financedPrincipal: number
+  monthlyInterestRate: number
+  totalMonths: number
+  monthlyPayment: number
+  customMonthlyPayment: number | null
+  paymentStartDate: string | null
+  invoiceIssueDate: string | null
+  payerName: string | null
+  payerIdCardNumber: string | null
+  createdAt: string
+  scheduleEntries: SavedScheduleEntry[]
+  payments: InstallmentPayment[]
+}
 type PendingConfirmation = {
   title: string
   message: string
   confirmLabel: string
   variant: 'primary' | 'danger'
-  cancelMessage: string
+  onCancel: () => void
   onConfirm: () => void
 }
 
@@ -52,16 +99,38 @@ const categoryIcons = {
   Bike,
   Other: ShoppingBag,
 }
+const selectedInstallmentStorageKey =
+  'installment-management-system:selected-installment'
+
+const getLocalDateString = () => {
+  const date = new Date()
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
 
 export default function DashboardPage() {
   const { data: session } = useSession()
   const lastClickedInput = useRef<HTMLInputElement | null>(null)
   const selectionIsActive = useRef(false)
+  const draggedCategoryId = useRef<string | null>(null)
   const [categories, setCategories] = useState<ItemCategory[]>([])
+  const [savedInstallments, setSavedInstallments] = useState<
+    SavedInstallment[]
+  >([])
+  const [selectedInstallmentId, setSelectedInstallmentId] = useState<
+    string | null
+  >(null)
+  const [installmentsLoading, setInstallmentsLoading] = useState(true)
+  const [installmentsError, setInstallmentsError] = useState('')
   const [categoryToAdd, setCategoryToAdd] = useState('')
   const [categoryError, setCategoryError] = useState('')
   const [categoryMessage, setCategoryMessage] = useState('')
   const [categoryLoading, setCategoryLoading] = useState(true)
+  const [dragOverCategoryId, setDragOverCategoryId] = useState<string | null>(
+    null
+  )
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
     null
   )
@@ -71,7 +140,18 @@ export default function DashboardPage() {
     null
   )
   const [saveMessage, setSaveMessage] = useState('')
+  const [saveError, setSaveError] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [paymentDate, setPaymentDate] = useState(getLocalDateString())
+  const [paymentMessage, setPaymentMessage] = useState('')
+  const [paymentError, setPaymentError] = useState(false)
+  const [isRecordingPayment, setIsRecordingPayment] = useState(false)
+  const [savingScheduleDateEntryId, setSavingScheduleDateEntryId] = useState<
+    string | null
+  >(null)
+  const [scheduleDateDrafts, setScheduleDateDrafts] = useState<
+    Record<string, string>
+  >({})
 
   const handleInputClick = (event: MouseEvent<HTMLDivElement>) => {
     const input = event.target
@@ -96,13 +176,11 @@ export default function DashboardPage() {
 
   // Inputs
   const [itemCategory, setItemCategory] = useState<string>('Phone')
-  const [itemDescription, setItemDescription] = useState<string>(
-    'iPhone 17 Pro Max 512GB (LL/A)'
-  )
-  const [fullPrice, setFullPrice] = useState<number>(1500)
-  const [downPayment, setDownPayment] = useState<number>(500)
+  const [itemDescription, setItemDescription] = useState<string>('')
+  const [fullPrice, setFullPrice] = useState<number>(0)
+  const [downPayment, setDownPayment] = useState<number>(0)
   const [monthlyInterestRate, setMonthlyInterestRate] = useState<number>(3) // 3%
-  const [totalMonths, setTotalMonths] = useState<number>(8)
+  const [totalMonths, setTotalMonths] = useState<number>(1)
   const [customMonthlyPayment, setCustomMonthlyPayment] = useState<string>('')
   const [paymentStartDate, setPaymentStartDate] = useState<string>('')
   const [invoiceIssueDate, setInvoiceIssueDate] = useState<string>(
@@ -110,6 +188,32 @@ export default function DashboardPage() {
   )
   const [payerName, setPayerName] = useState<string>('')
   const [payerIdCardNumber, setPayerIdCardNumber] = useState<string>('')
+
+  const selectInstallment = useCallback((installment: SavedInstallment) => {
+    setSelectedInstallmentId(installment.id)
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(selectedInstallmentStorageKey, installment.id)
+    }
+    setScheduleDateDrafts({})
+    setItemCategory(installment.itemCategory)
+    setItemDescription(installment.itemDescription)
+    setFullPrice(installment.fullPrice)
+    setDownPayment(installment.downPayment)
+    setMonthlyInterestRate(
+      Number((installment.monthlyInterestRate * 100).toFixed(1))
+    )
+    setTotalMonths(installment.totalMonths)
+    setCustomMonthlyPayment(installment.customMonthlyPayment?.toString() ?? '')
+    setPaymentStartDate(installment.paymentStartDate?.slice(0, 10) ?? '')
+    setInvoiceIssueDate(installment.invoiceIssueDate?.slice(0, 10) ?? '')
+    setPayerName(installment.payerName ?? '')
+    setPayerIdCardNumber(installment.payerIdCardNumber ?? '')
+    setPaymentDate(getLocalDateString())
+    setPaymentMessage('')
+    setPaymentError(false)
+    setSaveMessage('')
+    setSaveError(false)
+  }, [])
 
   useEffect(() => {
     const loadCategories = async () => {
@@ -137,6 +241,86 @@ export default function DashboardPage() {
     void loadCategories()
   }, [])
 
+  useEffect(() => {
+    const loadInstallments = async () => {
+      try {
+        const response = await fetch('/api/installments')
+        const data = await response.json()
+        if (!response.ok) {
+          throw new Error(data.error || 'Unable to load installments')
+        }
+        setSavedInstallments(data)
+        const rememberedId = window.localStorage.getItem(
+          selectedInstallmentStorageKey
+        )
+        const rememberedInstallment = data.find(
+          (installment: SavedInstallment) => installment.id === rememberedId
+        )
+        if (rememberedInstallment) {
+          selectInstallment(rememberedInstallment)
+        } else if (rememberedId) {
+          window.localStorage.removeItem(selectedInstallmentStorageKey)
+        }
+      } catch (error) {
+        setInstallmentsError(
+          error instanceof Error ? error.message : 'Unable to load installments'
+        )
+      } finally {
+        setInstallmentsLoading(false)
+      }
+    }
+
+    void loadInstallments()
+  }, [selectInstallment])
+
+  const reorderCategories = async (targetId: string) => {
+    const sourceId = draggedCategoryId.current
+    const sourceIndex = categories.findIndex(
+      (category) => category.id === sourceId
+    )
+    const targetIndex = categories.findIndex(
+      (category) => category.id === targetId
+    )
+    if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) {
+      return
+    }
+
+    const previousCategories = categories
+    const reordered = [...categories]
+    const [draggedCategory] = reordered.splice(sourceIndex, 1)
+    reordered.splice(targetIndex, 0, draggedCategory)
+    const orderedCategories = reordered.map((category, sortOrder) => ({
+      ...category,
+      sortOrder,
+    }))
+
+    setCategories(orderedCategories)
+    setCategoryError('')
+    setCategoryMessage('')
+    try {
+      const response = await fetch('/api/item-categories/reorder', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          categoryIds: orderedCategories.map((category) => category.id),
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data.error || 'Unable to save category order')
+      }
+      setCategoryMessage('Category order saved.')
+    } catch (error) {
+      setCategories(previousCategories)
+      setCategoryError(
+        error instanceof Error ? error.message : 'Unable to save category order'
+      )
+    } finally {
+      draggedCategoryId.current = null
+      setDragOverCategoryId(null)
+    }
+  }
+
   const activeCategory = itemCategory
 
   // Calculation state
@@ -148,6 +332,258 @@ export default function DashboardPage() {
     customMonthlyPayment ? parseFloat(customMonthlyPayment) : undefined,
     paymentStartDate
   )
+
+  const selectedInstallment =
+    savedInstallments.find(
+      (installment) => installment.id === selectedInstallmentId
+    ) ?? null
+  const savedSchedule = selectedInstallment?.scheduleEntries ?? []
+  const outstandingPrincipal =
+    Math.round(
+      (savedSchedule
+        .filter((entry) => !entry.isPaid)
+        .reduce((total, entry) => total + entry.principalPaid, 0) +
+        Number.EPSILON) *
+        100
+    ) / 100
+  const hasRecordedPayments = (selectedInstallment?.payments.length ?? 0) > 0
+  const hasInstallmentChanges = selectedInstallment
+    ? itemCategory !== selectedInstallment.itemCategory ||
+      itemDescription !== selectedInstallment.itemDescription ||
+      fullPrice !== selectedInstallment.fullPrice ||
+      downPayment !== selectedInstallment.downPayment ||
+      monthlyInterestRate !==
+        Number((selectedInstallment.monthlyInterestRate * 100).toFixed(1)) ||
+      totalMonths !== selectedInstallment.totalMonths ||
+      (customMonthlyPayment.trim() ? Number(customMonthlyPayment) : null) !==
+        selectedInstallment.customMonthlyPayment ||
+      paymentStartDate !==
+        (selectedInstallment.paymentStartDate?.slice(0, 10) ?? '') ||
+      invoiceIssueDate !==
+        (selectedInstallment.invoiceIssueDate?.slice(0, 10) ?? '') ||
+      payerName !== (selectedInstallment.payerName ?? '') ||
+      payerIdCardNumber !== (selectedInstallment.payerIdCardNumber ?? '')
+    : false
+  const scheduledTotals = savedSchedule.reduce(
+    (totals, entry) => ({
+      payment: totals.payment + entry.totalPayment,
+      principal: totals.principal + entry.principalPaid,
+      interest: totals.interest + entry.interestPaid,
+    }),
+    { payment: 0, principal: 0, interest: 0 }
+  )
+
+  const paymentStatus = (entry: SavedScheduleEntry) => {
+    if (entry.totalPayment <= 0) return 'No payment due'
+    if (!entry.isPaid) return 'Unpaid'
+    const recordedPayment = selectedInstallment?.payments.find(
+      (payment) => payment.scheduleEntryId === entry.id
+    )
+    if (recordedPayment) {
+      return `Paid ${recordedPayment.paymentDate.slice(0, 10)}`
+    }
+    const payoff = selectedInstallment?.payments.find(
+      (payment) => payment.paymentType === 'PAYOFF'
+    )
+    if (payoff) return `Settled ${payoff.paymentDate.slice(0, 10)}`
+    const paidDate = entry.paidAt?.slice(0, 10) ?? ''
+    return entry.monthIndex === 0
+      ? `Down payment paid ${paidDate}`
+      : `Paid ${paidDate}`
+  }
+  const scheduleDateValue = (entry: SavedScheduleEntry) =>
+    scheduleDateDrafts[entry.id] ?? entry.paymentDate?.slice(0, 10) ?? ''
+
+  const exportPaymentStatuses: ExportPaymentStatus[] = selectedInstallment
+    ? savedSchedule.map((entry) => ({
+        isPaid: entry.isPaid,
+        paymentDate: entry.paymentDate?.slice(0, 10) ?? '',
+      }))
+    : calculation.mainSchedule.map(() => ({ isPaid: false }))
+
+  const startNewInstallment = () => {
+    setSelectedInstallmentId(null)
+    window.localStorage.removeItem(selectedInstallmentStorageKey)
+    setScheduleDateDrafts({})
+    setItemCategory(
+      categories.find((category) => category.name === 'Phone')?.name ??
+        categories[0]?.name ??
+        ''
+    )
+    setItemDescription('')
+    setFullPrice(0)
+    setDownPayment(0)
+    setMonthlyInterestRate(3)
+    setTotalMonths(1)
+    setCustomMonthlyPayment('')
+    setPaymentStartDate('')
+    setInvoiceIssueDate(new Date().toISOString().slice(0, 10))
+    setPayerName('')
+    setPayerIdCardNumber('')
+    setPaymentMessage('')
+    setPaymentError(false)
+    setSaveMessage('')
+    setSaveError(false)
+  }
+
+  const recordPayment = async (
+    paymentType: InstallmentPayment['paymentType'],
+    scheduleEntryId?: string
+  ) => {
+    if (!selectedInstallmentId) return
+
+    const recordedPaymentDate =
+      paymentType === 'INSTALLMENT' ? getLocalDateString() : paymentDate
+    if (!recordedPaymentDate) return
+
+    setIsRecordingPayment(true)
+    setPaymentDate(recordedPaymentDate)
+    setPaymentMessage('')
+    setPaymentError(false)
+    try {
+      const response = await fetch(
+        `/api/installments/${encodeURIComponent(selectedInstallmentId)}/payments`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            paymentType,
+            paymentDate: recordedPaymentDate,
+            ...(scheduleEntryId ? { scheduleEntryId } : {}),
+          }),
+        }
+      )
+      const responseData: unknown = await response.json()
+      if (!response.ok) {
+        const errorMessage =
+          typeof responseData === 'object' &&
+          responseData !== null &&
+          'error' in responseData &&
+          typeof responseData.error === 'string'
+            ? responseData.error
+            : 'Unable to record payment'
+        throw new Error(errorMessage)
+      }
+
+      const data = responseData as SavedInstallment
+      setSavedInstallments((current) =>
+        current.map((installment) =>
+          installment.id === data.id ? data : installment
+        )
+      )
+      selectInstallment(data)
+      setPaymentMessage(
+        paymentType === 'PAYOFF'
+          ? 'Full payoff recorded. Remaining schedule entries are settled.'
+          : 'Installment payment recorded.'
+      )
+    } catch (error) {
+      setPaymentError(true)
+      setPaymentMessage(
+        error instanceof Error ? error.message : 'Unable to record payment'
+      )
+    } finally {
+      setIsRecordingPayment(false)
+    }
+  }
+
+  const saveSchedulePaymentDate = async (
+    entryId: string,
+    paymentDateValue: string
+  ) => {
+    if (!selectedInstallmentId || !selectedInstallment) return
+    const entry = selectedInstallment.scheduleEntries.find(
+      (scheduleEntry) => scheduleEntry.id === entryId
+    )
+    if (
+      !entry ||
+      (entry.paymentDate?.slice(0, 10) ?? '') === paymentDateValue
+    ) {
+      return
+    }
+
+    const installmentId = selectedInstallmentId
+    const paymentDate = paymentDateValue || null
+    const updateScheduleDate = (date: string | null) => {
+      setSavedInstallments((current) =>
+        current.map((installment) =>
+          installment.id === installmentId
+            ? {
+                ...installment,
+                scheduleEntries: installment.scheduleEntries.map(
+                  (scheduleEntry) =>
+                    scheduleEntry.id === entryId
+                      ? { ...scheduleEntry, paymentDate: date }
+                      : scheduleEntry
+                ),
+              }
+            : installment
+        )
+      )
+    }
+
+    setSavingScheduleDateEntryId(entryId)
+    setPaymentMessage('')
+    setPaymentError(false)
+    updateScheduleDate(paymentDate)
+    try {
+      const response = await fetch(
+        `/api/installments/${encodeURIComponent(installmentId)}/schedule/${encodeURIComponent(entryId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paymentDate }),
+        }
+      )
+      const responseData: unknown = await response.json()
+      if (!response.ok) {
+        const errorMessage =
+          typeof responseData === 'object' &&
+          responseData !== null &&
+          'error' in responseData &&
+          typeof responseData.error === 'string'
+            ? responseData.error
+            : 'Unable to update payment date'
+        throw new Error(errorMessage)
+      }
+
+      const data = responseData as SavedInstallment
+      setSavedInstallments((current) =>
+        current.map((installment) =>
+          installment.id === data.id ? data : installment
+        )
+      )
+      setScheduleDateDrafts((current) => {
+        const remaining = { ...current }
+        delete remaining[entryId]
+        return remaining
+      })
+      setPaymentMessage('Scheduled payment date updated.')
+    } catch (error) {
+      updateScheduleDate(entry.paymentDate?.slice(0, 10) ?? null)
+      setPaymentError(true)
+      setPaymentMessage(
+        error instanceof Error ? error.message : 'Unable to update payment date'
+      )
+    } finally {
+      setSavingScheduleDateEntryId(null)
+    }
+  }
+
+  const confirmPayoff = () => {
+    if (!selectedInstallment || outstandingPrincipal <= 0) return
+
+    setConfirmation({
+      title: 'Confirm full payoff',
+      message: `Record a payoff of $${formatDecimal(outstandingPrincipal)} for the outstanding principal? Future interest will be waived and all remaining schedule entries will be settled.`,
+      confirmLabel: 'Record payoff',
+      variant: 'primary',
+      onCancel: () => setPaymentMessage('Full payoff canceled.'),
+      onConfirm: () => {
+        void recordPayment('PAYOFF')
+      },
+    })
+  }
 
   const addCategory = async () => {
     setCategoryError('')
@@ -163,7 +599,7 @@ export default function DashboardPage() {
         throw new Error(data.error || 'Unable to add category')
       }
       setCategories((current) =>
-        [...current, data].sort((a, b) => a.name.localeCompare(b.name))
+        [...current, data].sort((a, b) => a.sortOrder - b.sortOrder)
       )
       setItemCategory(data.name)
       setCategoryToAdd('')
@@ -210,6 +646,13 @@ export default function DashboardPage() {
             : item
         )
       )
+      setSavedInstallments((current) =>
+        current.map((installment) =>
+          installment.itemCategory === category.name
+            ? { ...installment, itemCategory: data.name }
+            : installment
+        )
+      )
       setItemCategory((current) =>
         current === category.name ? data.name : current
       )
@@ -241,7 +684,7 @@ export default function DashboardPage() {
       message: `Save "${category.name}" as "${name}"? ${category.planCount} existing installment plan(s) will also be updated.`,
       confirmLabel: 'Save changes',
       variant: 'primary',
-      cancelMessage: 'Category update canceled.',
+      onCancel: () => setCategoryMessage('Category update canceled.'),
       onConfirm: () => {
         void saveCategoryUpdate(category, name)
       },
@@ -269,7 +712,7 @@ export default function DashboardPage() {
           message: `${data.error} Existing installment plans will keep "${category.name}" as their saved category.`,
           confirmLabel: 'Delete category',
           variant: 'danger',
-          cancelMessage: 'Category deletion canceled.',
+          onCancel: () => setCategoryMessage('Category deletion canceled.'),
           onConfirm: () => {
             void performCategoryDelete(category, true)
           },
@@ -315,7 +758,7 @@ export default function DashboardPage() {
       message,
       confirmLabel: 'Delete category',
       variant: 'danger',
-      cancelMessage: 'Category deletion canceled.',
+      onCancel: () => setCategoryMessage('Category deletion canceled.'),
       onConfirm: () => {
         void performCategoryDelete(category, category.planCount > 0)
       },
@@ -323,31 +766,78 @@ export default function DashboardPage() {
   }
 
   const saveInstallment = async () => {
+    const editingInstallmentId = selectedInstallmentId
+    const previousCategory = selectedInstallment?.itemCategory
     setIsSaving(true)
     setSaveMessage('')
+    setSaveError(false)
     try {
-      const response = await fetch('/api/installments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          itemCategory,
-          itemDescription,
-          fullPrice,
-          downPayment,
-          monthlyInterestRate,
-          totalMonths,
-          customMonthlyPayment: customMonthlyPayment
-            ? parseFloat(customMonthlyPayment)
-            : null,
-          paymentStartDate: paymentStartDate || null,
-        }),
-      })
-      const data = await response.json()
+      const response = await fetch(
+        editingInstallmentId
+          ? `/api/installments/${encodeURIComponent(editingInstallmentId)}`
+          : '/api/installments',
+        {
+          method: editingInstallmentId ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            itemCategory,
+            itemDescription,
+            fullPrice,
+            downPayment,
+            monthlyInterestRate,
+            totalMonths,
+            customMonthlyPayment: customMonthlyPayment
+              ? parseFloat(customMonthlyPayment)
+              : null,
+            paymentStartDate: paymentStartDate || null,
+            invoiceIssueDate: invoiceIssueDate || null,
+            payerName,
+            payerIdCardNumber,
+          }),
+        }
+      )
+      const responseData: unknown = await response.json()
       if (!response.ok) {
-        throw new Error(data.error || 'Unable to save installment')
+        const errorMessage =
+          typeof responseData === 'object' &&
+          responseData !== null &&
+          'error' in responseData &&
+          typeof responseData.error === 'string'
+            ? responseData.error
+            : `Unable to ${editingInstallmentId ? 'update' : 'create'} installment`
+        throw new Error(errorMessage)
       }
-      setSaveMessage('Installment saved to the database.')
+      const data = responseData as SavedInstallment
+
+      setSavedInstallments((current) =>
+        [data, ...current.filter((installment) => installment.id !== data.id)]
+          .slice()
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      )
+      if (!editingInstallmentId || previousCategory !== data.itemCategory) {
+        setCategories((current) =>
+          current.map((category) => {
+            if (category.name === previousCategory) {
+              return {
+                ...category,
+                planCount: Math.max(0, category.planCount - 1),
+              }
+            }
+            if (category.name === data.itemCategory) {
+              return { ...category, planCount: category.planCount + 1 }
+            }
+            return category
+          })
+        )
+      }
+      selectInstallment(data)
+      setSaveMessage(
+        editingInstallmentId
+          ? 'Installment updated.'
+          : 'Installment created and saved.'
+      )
     } catch (error) {
+      setSaveError(true)
       setSaveMessage(
         error instanceof Error ? error.message : 'Unable to save installment'
       )
@@ -399,6 +889,104 @@ export default function DashboardPage() {
         </div>
       </header>
 
+      <section className="max-w-7xl mx-auto mt-6 rounded-2xl border border-slate-700 bg-slate-800 p-5 shadow-xl">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-bold text-white">
+              Created Installments
+            </h2>
+            <p className="text-xs text-slate-400">
+              Select a saved installment to view its details and schedules.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={startNewInstallment}
+            className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500"
+          >
+            <Plus className="h-4 w-4" />
+            New Installment
+          </button>
+        </div>
+        {installmentsLoading && (
+          <p className="text-sm text-slate-400">Loading installments...</p>
+        )}
+        {installmentsError && (
+          <p role="alert" className="mb-3 text-sm text-red-400">
+            {installmentsError}
+          </p>
+        )}
+        {!installmentsLoading && savedInstallments.length === 0 && (
+          <p className="rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-400">
+            No saved installments yet. Complete the form below and create one.
+          </p>
+        )}
+        {savedInstallments.length > 0 && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {savedInstallments.map((installment) => {
+              const paymentEntries = installment.scheduleEntries.filter(
+                (entry) => entry.totalPayment > 0
+              )
+              const paidCount = paymentEntries.filter(
+                (entry) => entry.isPaid
+              ).length
+              const remainingCount = paymentEntries.length - paidCount
+              const paymentProgress = paymentEntries.length
+                ? (paidCount / paymentEntries.length) * 100
+                : 0
+
+              return (
+                <button
+                  key={installment.id}
+                  type="button"
+                  onClick={() => selectInstallment(installment)}
+                  className={`rounded-xl border p-4 text-left transition ${
+                    selectedInstallmentId === installment.id
+                      ? 'border-blue-500 bg-blue-600/10'
+                      : 'border-slate-700 bg-slate-900/50 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded-full bg-slate-700 px-2.5 py-1 text-[10px] font-semibold text-slate-200">
+                      {installment.itemCategory}
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      {installment.createdAt.slice(0, 10)}
+                    </span>
+                  </div>
+                  <p className="mt-3 truncate text-sm font-semibold text-white">
+                    {installment.itemDescription}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
+                    <span>${formatDecimal(installment.fullPrice)}</span>
+                    <span>{installment.totalMonths} months</span>
+                    <span>
+                      ${formatDecimal(installment.monthlyPayment)} / mo
+                    </span>
+                  </div>
+                  <div className="mt-3 space-y-1.5">
+                    <div className="flex justify-between gap-2 text-[10px] font-medium">
+                      <span className="text-emerald-400">
+                        Paid: {paidCount}
+                      </span>
+                      <span className="text-amber-400">
+                        Remaining: {remainingCount}
+                      </span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-700">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all"
+                        style={{ width: `${paymentProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Main Grid Layout */}
       <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 mt-8">
         {/* Left Column: Input Panel */}
@@ -416,6 +1004,9 @@ export default function DashboardPage() {
             <label className="text-xs font-semibold text-slate-300">
               Item Category (&quot;Installment pay for what?&quot;)
             </label>
+            <p className="text-[10px] text-slate-500">
+              Drag a category card to change and save its order.
+            </p>
             <div className="grid grid-cols-3 gap-2">
               {categories.map((category) => {
                 const Icon =
@@ -424,10 +1015,36 @@ export default function DashboardPage() {
                 return (
                   <div
                     key={category.id}
+                    draggable={editingCategoryId !== category.id}
+                    onDragStart={(event) => {
+                      draggedCategoryId.current = category.id
+                      event.dataTransfer.effectAllowed = 'move'
+                    }}
+                    onDragOver={(event) => {
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'move'
+                      setDragOverCategoryId(category.id)
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault()
+                      void reorderCategories(category.id)
+                    }}
+                    onDragEnd={() => {
+                      draggedCategoryId.current = null
+                      setDragOverCategoryId(null)
+                    }}
                     className={`min-w-0 overflow-hidden rounded-xl border ${
                       itemCategory === category.name
                         ? 'border-blue-500 bg-blue-600/10'
                         : 'border-slate-700 bg-slate-900/50'
+                    } ${
+                      dragOverCategoryId === category.id
+                        ? 'ring-2 ring-cyan-400'
+                        : ''
+                    } ${
+                      editingCategoryId === category.id
+                        ? 'cursor-default'
+                        : 'cursor-grab active:cursor-grabbing'
                     }`}
                   >
                     {editingCategoryId === category.id ? (
@@ -561,6 +1178,8 @@ export default function DashboardPage() {
             <input
               type="text"
               value={itemDescription}
+              maxLength={200}
+              placeholder="e.g., iPhone 17 Pro Max 512GB"
               onChange={(e) => setItemDescription(e.target.value)}
               className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
             />
@@ -729,25 +1348,50 @@ export default function DashboardPage() {
           <div className="pt-2 flex flex-col gap-2">
             <button
               onClick={saveInstallment}
-              disabled={isSaving || !itemCategory}
+              disabled={
+                isSaving ||
+                hasRecordedPayments ||
+                (selectedInstallmentId !== null && !hasInstallmentChanges) ||
+                !itemCategory ||
+                !itemDescription.trim() ||
+                fullPrice <= 0 ||
+                downPayment > fullPrice
+              }
               className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-medium p-3 rounded-xl transition shadow-lg text-sm"
             >
               <Save className="w-4 h-4" />
               <span>
-                {isSaving ? 'Saving...' : 'Save Installment to Database'}
+                {isSaving
+                  ? 'Saving...'
+                  : selectedInstallmentId
+                    ? hasInstallmentChanges
+                      ? 'Update Installment'
+                      : 'No Changes'
+                    : 'Create Installment'}
               </span>
             </button>
+            {hasRecordedPayments && (
+              <p className="text-xs text-amber-300">
+                Editing is locked after a payment is recorded to preserve its
+                payment history.
+              </p>
+            )}
             {saveMessage && (
               <p
                 role="status"
-                className={`text-xs ${saveMessage.includes('saved') ? 'text-emerald-400' : 'text-red-400'}`}
+                className={`text-xs ${saveError ? 'text-red-400' : 'text-emerald-400'}`}
               >
                 {saveMessage}
               </p>
             )}
             <button
               onClick={() =>
-                exportToExcel(calculation, activeCategory, itemDescription)
+                exportToExcel(
+                  calculation,
+                  activeCategory,
+                  itemDescription,
+                  exportPaymentStatuses
+                )
               }
               className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium p-3 rounded-xl transition shadow-lg text-sm"
             >
@@ -760,7 +1404,8 @@ export default function DashboardPage() {
                 exportInternalAccountingToPDF(
                   calculation,
                   activeCategory,
-                  itemDescription
+                  itemDescription,
+                  exportPaymentStatuses
                 )
               }
               className="w-full flex items-center justify-center gap-2 bg-violet-600 hover:bg-violet-500 text-white font-medium p-3 rounded-xl transition shadow-lg text-sm"
@@ -780,7 +1425,8 @@ export default function DashboardPage() {
                     payerName,
                     payerIdCardNumber,
                     sellerName: 'RT Phone House',
-                  }
+                  },
+                  exportPaymentStatuses
                 )
               }
               className="w-full flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-500 text-white font-medium p-3 rounded-xl transition shadow-lg text-sm"
@@ -794,7 +1440,8 @@ export default function DashboardPage() {
                 exportCustomerScheduleToPDF(
                   calculation,
                   activeCategory,
-                  itemDescription
+                  itemDescription,
+                  exportPaymentStatuses
                 )
               }
               className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-medium p-3 rounded-xl transition shadow-lg text-sm"
@@ -807,143 +1454,444 @@ export default function DashboardPage() {
 
         {/* Right Column: Calculations & Tables */}
         <div className="lg:col-span-8 space-y-8">
-          {/* Table 1: Internal Store Accounting Table */}
-          <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-700 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-white">
-                  1. Full Store Amortization Schedule (Internal Accounting)
+          {selectedInstallment ? (
+            <>
+              <div className="space-y-2 rounded-2xl border border-slate-700 bg-slate-800 p-5 shadow-xl">
+                <p className="text-xs font-semibold uppercase tracking-wide text-blue-400">
+                  Selected installment
+                </p>
+                <h2 className="text-lg font-bold text-white">
+                  {selectedInstallment.itemCategory} —{' '}
+                  {selectedInstallment.itemDescription}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Includes principal breakdown,{' '}
-                  {formatDecimal(monthlyInterestRate)}% interest profit, and
-                  ending balances.
+                  Invoice date:{' '}
+                  {selectedInstallment.invoiceIssueDate?.slice(0, 10) ||
+                    'Not provided'}
+                  {' · '}Payer:{' '}
+                  {selectedInstallment.payerName || 'Not provided'}
+                  {' · '}ID:{' '}
+                  {selectedInstallment.payerIdCardNumber || 'Not provided'}
                 </p>
               </div>
-              <span className="text-xs font-semibold px-2.5 py-1 bg-blue-500/20 text-blue-400 border border-blue-500/30 rounded-full">
-                Internal
-              </span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-300">
-                <thead className="bg-slate-900 text-slate-200 border-b border-slate-700 font-semibold">
-                  <tr>
-                    <th className="p-3">Month</th>
-                    <th className="p-3">Payment Date</th>
-                    <th className="p-3">Starting Balance</th>
-                    <th className="p-3">Total Payment</th>
-                    <th className="p-3">Principal Paid</th>
-                    <th className="p-3">
-                      Interest ({formatDecimal(monthlyInterestRate)}%)
-                    </th>
-                    <th className="p-3">Ending Balance</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-700/50">
-                  {calculation.mainSchedule.map((row, idx) => (
-                    <tr
-                      key={idx}
-                      className={idx % 2 === 1 ? 'bg-slate-900/30' : ''}
+              <div className="flex flex-col gap-4 rounded-2xl border border-slate-700 bg-slate-800 p-5 shadow-xl sm:flex-row sm:items-end sm:justify-between">
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-blue-400">
+                    Payment tracking
+                  </p>
+                  <p className="text-sm text-slate-300">
+                    Outstanding principal:{' '}
+                    <span className="font-bold text-white">
+                      ${formatDecimal(outstandingPrincipal)}
+                    </span>
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Scheduled payments are recorded in full. A payoff settles
+                    the remaining principal and waives future interest.
+                  </p>
+                  {paymentMessage && (
+                    <p
+                      role={paymentError ? 'alert' : 'status'}
+                      className={`text-xs ${paymentError ? 'text-red-400' : 'text-emerald-400'}`}
                     >
-                      <td className="p-3 font-semibold text-white">
-                        {row.month}
-                      </td>
-                      <td className="p-3">{row.paymentDate}</td>
-                      <td className="p-3">
-                        ${formatDecimal(row.startingBalance)}
-                      </td>
-                      <td className="p-3 text-amber-400 font-bold">
-                        ${formatDecimal(row.totalPayment)}
-                      </td>
-                      <td className="p-3">
-                        ${formatDecimal(row.principalPaid)}
-                      </td>
-                      <td className="p-3 text-emerald-400">
-                        ${formatDecimal(row.interestPaid)}
-                      </td>
-                      <td className="p-3 text-white font-medium">
-                        ${formatDecimal(row.endingBalance)}
-                      </td>
-                    </tr>
-                  ))}
-                  <tr className="bg-slate-900 font-bold text-white border-t-2 border-slate-700">
-                    <td className="p-3">Total</td>
-                    <td className="p-3">-</td>
-                    <td className="p-3">-</td>
-                    <td className="p-3 text-amber-400">
-                      ${formatDecimal(calculation.grandTotalPaid)}
-                    </td>
-                    <td className="p-3">
-                      ${formatDecimal(calculation.fullPrice)}
-                    </td>
-                    <td className="p-3 text-emerald-400">
-                      ${formatDecimal(calculation.totalInterestAccrued)}
-                    </td>
-                    <td className="p-3">$0</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Table 2: Simplified Customer Schedule Table (Requested explicitly below main) */}
-          <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-700 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-white">
-                  2. Customer Payment Schedule (Simplified for Customer)
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Shows ONLY Month, Starting Balance, and Total Monthly Payment
-                  for customer receipts/quotes.
-                </p>
+                      {paymentMessage}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-col gap-2 sm:items-end">
+                  <label className="space-y-1 text-xs text-slate-300">
+                    <span>Record payment date</span>
+                    <input
+                      type="date"
+                      value={paymentDate}
+                      onChange={(event) => setPaymentDate(event.target.value)}
+                      className="block rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={confirmPayoff}
+                    disabled={
+                      isRecordingPayment ||
+                      outstandingPrincipal <= 0 ||
+                      !paymentDate
+                    }
+                    className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isRecordingPayment
+                      ? 'Recording payment...'
+                      : `Pay off balance ($${formatDecimal(outstandingPrincipal)})`}
+                  </button>
+                </div>
               </div>
-              <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-full">
-                Customer View
-              </span>
-            </div>
+              {/* Table 1: Internal Store Accounting Table */}
+              <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-xl space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-700 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-white">
+                      1. Full Store Amortization Schedule (Internal Accounting)
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Includes principal breakdown,{' '}
+                      {formatDecimal(
+                        selectedInstallment.monthlyInterestRate * 100
+                      )}
+                      % interest profit, and ending balances.
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold px-2.5 py-1 bg-blue-500/20 text-blue-400 border border-blue-500/30 rounded-full">
+                    Internal
+                  </span>
+                </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-300">
-                <thead className="bg-slate-900 text-slate-200 border-b border-slate-700 font-semibold">
-                  <tr>
-                    <th className="p-3">Month</th>
-                    <th className="p-3">Payment Date</th>
-                    <th className="p-3">Starting Balance</th>
-                    <th className="p-3">Total Monthly Payment</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-700/50">
-                  {calculation.customerSchedule.map((row, idx) => (
-                    <tr
-                      key={idx}
-                      className={idx % 2 === 1 ? 'bg-slate-900/30' : ''}
-                    >
-                      <td className="p-3 font-semibold text-white">
-                        {row.month}
-                      </td>
-                      <td className="p-3">{row.paymentDate}</td>
-                      <td className="p-3 text-slate-300">
-                        ${formatDecimal(row.startingBalance)}
-                      </td>
-                      <td className="p-3 text-emerald-400 font-bold text-sm">
-                        ${formatDecimal(row.totalMonthlyPayment)}
-                      </td>
-                    </tr>
-                  ))}
-                  <tr className="bg-slate-900 font-bold text-white border-t-2 border-slate-700">
-                    <td className="p-3">Total Paid by Customer</td>
-                    <td className="p-3">-</td>
-                    <td className="p-3">-</td>
-                    <td className="p-3 text-emerald-400 text-base">
-                      ${formatDecimal(calculation.grandTotalPaid)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-300">
+                    <thead className="bg-slate-900 text-slate-200 border-b border-slate-700 font-semibold">
+                      <tr>
+                        <th className="p-3">Month</th>
+                        <th className="p-3">Payment Date</th>
+                        <th className="p-3">Starting Balance</th>
+                        <th className="p-3">Total Payment</th>
+                        <th className="p-3">Principal Paid</th>
+                        <th className="p-3">
+                          Interest (
+                          {formatDecimal(
+                            selectedInstallment.monthlyInterestRate * 100
+                          )}
+                          %)
+                        </th>
+                        <th className="p-3">Ending Balance</th>
+                        <th className="p-3">Payment Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-700/50">
+                      {savedSchedule.map((row, idx) => (
+                        <tr
+                          key={row.id}
+                          className={idx % 2 === 1 ? 'bg-slate-900/30' : ''}
+                        >
+                          <td className="p-3 font-semibold text-white">
+                            {row.monthLabel}
+                          </td>
+                          <td className="p-3">
+                            <input
+                              type="date"
+                              aria-label={`Payment date for ${row.monthLabel}`}
+                              value={scheduleDateValue(row)}
+                              onChange={(event) =>
+                                setScheduleDateDrafts((current) => ({
+                                  ...current,
+                                  [row.id]: event.target.value,
+                                }))
+                              }
+                              disabled={savingScheduleDateEntryId !== null}
+                              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 disabled:opacity-60"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void saveSchedulePaymentDate(
+                                  row.id,
+                                  scheduleDateValue(row)
+                                )
+                              }
+                              disabled={
+                                savingScheduleDateEntryId !== null ||
+                                scheduleDateValue(row) ===
+                                  (row.paymentDate?.slice(0, 10) ?? '')
+                              }
+                              className="ml-1 rounded bg-blue-700 px-2 py-1 text-[10px] text-white hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {savingScheduleDateEntryId === row.id
+                                ? 'Saving...'
+                                : 'Save'}
+                            </button>
+                          </td>
+                          <td
+                            className={`${row.isPaid ? 'line-through opacity-60' : ''} p-3`}
+                          >
+                            ${formatDecimal(row.startingBalance)}
+                          </td>
+                          <td
+                            className={`${row.isPaid ? 'line-through opacity-60' : ''} p-3 text-amber-400 font-bold`}
+                          >
+                            ${formatDecimal(row.totalPayment)}
+                          </td>
+                          <td
+                            className={`${row.isPaid ? 'line-through opacity-60' : ''} p-3`}
+                          >
+                            ${formatDecimal(row.principalPaid)}
+                          </td>
+                          <td
+                            className={`${row.isPaid ? 'line-through opacity-60' : ''} p-3 text-emerald-400`}
+                          >
+                            ${formatDecimal(row.interestPaid)}
+                          </td>
+                          <td
+                            className={`${row.isPaid ? 'line-through opacity-60' : ''} p-3 text-white font-medium`}
+                          >
+                            ${formatDecimal(row.endingBalance)}
+                          </td>
+                          <td className="p-3">
+                            {row.isPaid ? (
+                              paymentStatus(row)
+                            ) : row.totalPayment <= 0 ? (
+                              'No payment due'
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void recordPayment('INSTALLMENT', row.id)
+                                }
+                                disabled={isRecordingPayment}
+                                className="whitespace-nowrap rounded-md bg-emerald-700 px-2 py-1 text-[10px] font-semibold text-white no-underline hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {isRecordingPayment
+                                  ? 'Recording...'
+                                  : 'Mark paid'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="bg-slate-900 font-bold text-white border-t-2 border-slate-700">
+                        <td className="p-3">Total</td>
+                        <td className="p-3">-</td>
+                        <td className="p-3">-</td>
+                        <td className="p-3 text-amber-400">
+                          ${formatDecimal(scheduledTotals.payment)}
+                        </td>
+                        <td className="p-3">
+                          ${formatDecimal(scheduledTotals.principal)}
+                        </td>
+                        <td className="p-3 text-emerald-400">
+                          ${formatDecimal(scheduledTotals.interest)}
+                        </td>
+                        <td className="p-3">$0</td>
+                        <td className="p-3">-</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Table 2: Simplified Customer Schedule Table (Requested explicitly below main) */}
+              <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-xl space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-700 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-white">
+                      2. Customer Payment Schedule (Simplified for Customer)
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Paid and settled entries are crossed out in this schedule.
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-full">
+                    Customer View
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-300">
+                    <thead className="bg-slate-900 text-slate-200 border-b border-slate-700 font-semibold">
+                      <tr>
+                        <th className="p-3">Month</th>
+                        <th className="p-3">Payment Date</th>
+                        <th className="p-3">Starting Balance</th>
+                        <th className="p-3">Total Monthly Payment</th>
+                        <th className="p-3">Payment Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-700/50">
+                      {savedSchedule.map((row, idx) => (
+                        <tr
+                          key={row.id}
+                          className={idx % 2 === 1 ? 'bg-slate-900/30' : ''}
+                        >
+                          <td className="p-3 font-semibold text-white">
+                            {row.monthIndex === 0
+                              ? 'Upfront'
+                              : `Month ${row.monthIndex}`}
+                          </td>
+                          <td className="p-3">
+                            {row.paymentDate?.slice(0, 10) ?? '—'}
+                          </td>
+                          <td
+                            className={`${row.isPaid ? 'line-through opacity-60' : ''} p-3 text-slate-300`}
+                          >
+                            ${formatDecimal(row.startingBalance)}
+                          </td>
+                          <td
+                            className={`${row.isPaid ? 'line-through opacity-60' : ''} p-3 text-emerald-400 font-bold text-sm`}
+                          >
+                            ${formatDecimal(row.totalPayment)}
+                          </td>
+                          <td className="p-3">{paymentStatus(row)}</td>
+                        </tr>
+                      ))}
+                      <tr className="bg-slate-900 font-bold text-white border-t-2 border-slate-700">
+                        <td className="p-3">Total Paid by Customer</td>
+                        <td className="p-3">-</td>
+                        <td className="p-3">-</td>
+                        <td className="p-3 text-emerald-400 text-base">
+                          ${formatDecimal(scheduledTotals.payment)}
+                        </td>
+                        <td className="p-3">-</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-6">
+              <div className="rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 text-sm text-blue-200">
+                Live schedule preview. Both tables update as you change the
+                installment details; payment tracking becomes available after
+                you create the installment.
+              </div>
+
+              <div className="space-y-4 rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-xl">
+                <div className="flex items-center justify-between border-b border-slate-700 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-white">
+                      1. Full Store Amortization Schedule (Internal Accounting)
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Includes principal breakdown,{' '}
+                      {formatDecimal(monthlyInterestRate)}% interest profit, and
+                      ending balances.
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-blue-500/30 bg-blue-500/20 px-2.5 py-1 text-xs font-semibold text-blue-400">
+                    Preview
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-300">
+                    <thead className="border-b border-slate-700 bg-slate-900 font-semibold text-slate-200">
+                      <tr>
+                        <th className="p-3">Month</th>
+                        <th className="p-3">Payment Date</th>
+                        <th className="p-3">Starting Balance</th>
+                        <th className="p-3">Total Payment</th>
+                        <th className="p-3">Principal Paid</th>
+                        <th className="p-3">
+                          Interest ({formatDecimal(monthlyInterestRate)}%)
+                        </th>
+                        <th className="p-3">Ending Balance</th>
+                        <th className="p-3">Payment Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-700/50">
+                      {calculation.mainSchedule.map((row, idx) => (
+                        <tr
+                          key={`preview-${idx}`}
+                          className={idx % 2 === 1 ? 'bg-slate-900/30' : ''}
+                        >
+                          <td className="p-3 font-semibold text-white">
+                            {row.month}
+                          </td>
+                          <td className="p-3">{row.paymentDate || '—'}</td>
+                          <td className="p-3">
+                            ${formatDecimal(row.startingBalance)}
+                          </td>
+                          <td className="p-3 font-bold text-amber-400">
+                            ${formatDecimal(row.totalPayment)}
+                          </td>
+                          <td className="p-3">
+                            ${formatDecimal(row.principalPaid)}
+                          </td>
+                          <td className="p-3 text-emerald-400">
+                            ${formatDecimal(row.interestPaid)}
+                          </td>
+                          <td className="p-3 font-medium text-white">
+                            ${formatDecimal(row.endingBalance)}
+                          </td>
+                          <td className="p-3 text-blue-300">
+                            {row.totalPayment > 0
+                              ? 'Preview'
+                              : 'No payment due'}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="border-t-2 border-slate-700 bg-slate-900 font-bold text-white">
+                        <td className="p-3">Total</td>
+                        <td className="p-3">-</td>
+                        <td className="p-3">-</td>
+                        <td className="p-3 text-amber-400">
+                          ${formatDecimal(calculation.grandTotalPaid)}
+                        </td>
+                        <td className="p-3">
+                          ${formatDecimal(calculation.fullPrice)}
+                        </td>
+                        <td className="p-3 text-emerald-400">
+                          ${formatDecimal(calculation.totalInterestAccrued)}
+                        </td>
+                        <td className="p-3">$0</td>
+                        <td className="p-3">-</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="space-y-4 rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-xl">
+                <div className="flex items-center justify-between border-b border-slate-700 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-white">
+                      2. Customer Payment Schedule (Simplified for Customer)
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Preview of payment dates and amounts for the customer.
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-400">
+                    Preview
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-300">
+                    <thead className="border-b border-slate-700 bg-slate-900 font-semibold text-slate-200">
+                      <tr>
+                        <th className="p-3">Month</th>
+                        <th className="p-3">Payment Date</th>
+                        <th className="p-3">Starting Balance</th>
+                        <th className="p-3">Total Monthly Payment</th>
+                        <th className="p-3">Payment Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-700/50">
+                      {calculation.customerSchedule.map((row, idx) => (
+                        <tr
+                          key={`customer-preview-${idx}`}
+                          className={idx % 2 === 1 ? 'bg-slate-900/30' : ''}
+                        >
+                          <td className="p-3 font-semibold text-white">
+                            {row.month}
+                          </td>
+                          <td className="p-3">{row.paymentDate || '—'}</td>
+                          <td className="p-3">
+                            ${formatDecimal(row.startingBalance)}
+                          </td>
+                          <td className="p-3 text-sm font-bold text-emerald-400">
+                            ${formatDecimal(row.totalMonthlyPayment)}
+                          </td>
+                          <td className="p-3 text-blue-300">
+                            {row.totalMonthlyPayment > 0
+                              ? 'Preview'
+                              : 'No payment due'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </main>
       {confirmation && (
@@ -953,8 +1901,9 @@ export default function DashboardPage() {
           confirmLabel={confirmation.confirmLabel}
           variant={confirmation.variant}
           onCancel={() => {
+            const cancelAction = confirmation.onCancel
             setConfirmation(null)
-            setCategoryMessage(confirmation.cancelMessage)
+            cancelAction()
           }}
           onConfirm={() => {
             const confirmAction = confirmation.onConfirm
