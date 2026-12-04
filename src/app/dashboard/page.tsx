@@ -83,6 +83,17 @@ type SavedInstallment = {
   scheduleEntries: SavedScheduleEntry[]
   payments: InstallmentPayment[]
 }
+type InstallmentSummary = {
+  id: string
+  itemCategory: string
+  itemDescription: string
+  fullPrice: number
+  totalMonths: number
+  monthlyPayment: number
+  createdAt: string
+  paidCount: number
+  remainingCount: number
+}
 type PendingConfirmation = {
   title: string
   message: string
@@ -90,6 +101,209 @@ type PendingConfirmation = {
   variant: 'primary' | 'danger'
   onCancel: () => void
   onConfirm: () => void
+}
+
+const toInstallmentSummary = (
+  installment: SavedInstallment
+): InstallmentSummary => {
+  const paymentEntries = installment.scheduleEntries.filter(
+    (entry) => entry.totalPayment > 0
+  )
+  return {
+    id: installment.id,
+    itemCategory: installment.itemCategory,
+    itemDescription: installment.itemDescription,
+    fullPrice: installment.fullPrice,
+    totalMonths: installment.totalMonths,
+    monthlyPayment: installment.monthlyPayment,
+    createdAt: installment.createdAt,
+    paidCount: paymentEntries.filter((entry) => entry.isPaid).length,
+    remainingCount: paymentEntries.filter((entry) => !entry.isPaid).length,
+  }
+}
+
+const installmentDetailsCache = new Map<
+  string,
+  { installment: SavedInstallment; cachedAt: number }
+>()
+const pendingInstallmentDetailRequests = new Map<
+  string,
+  Promise<SavedInstallment>
+>()
+const dashboardCacheDuration = 30_000
+const cachedInstallmentSummaries = new Map<
+  string,
+  {
+    summaries: InstallmentSummary[]
+    cachedAt: number
+  }
+>()
+const pendingInstallmentSummariesRequests = new Map<
+  string,
+  Promise<InstallmentSummary[]>
+>()
+const cachedItemCategories = new Map<
+  string,
+  { categories: ItemCategory[]; cachedAt: number }
+>()
+const pendingItemCategoryRequests = new Map<string, Promise<ItemCategory[]>>()
+
+const getInstallmentCacheKey = (cacheScope: string, installmentId: string) =>
+  `${cacheScope}:${installmentId}`
+
+const invalidateInstallmentSummariesCache = (cacheScope: string) => {
+  cachedInstallmentSummaries.delete(cacheScope)
+}
+
+const invalidateItemCategoriesCache = (cacheScope: string) => {
+  cachedItemCategories.delete(cacheScope)
+}
+
+const fetchItemCategories = async (
+  cacheScope: string
+): Promise<ItemCategory[]> => {
+  const cached = cachedItemCategories.get(cacheScope)
+  if (cached && Date.now() - cached.cachedAt < dashboardCacheDuration) {
+    return cached.categories
+  }
+  const pendingRequest = pendingItemCategoryRequests.get(cacheScope)
+  if (pendingRequest) return pendingRequest
+
+  const request = (async () => {
+    const response = await fetch('/api/item-categories')
+    const data: unknown = await response.json()
+    if (!response.ok) {
+      const errorMessage =
+        typeof data === 'object' &&
+        data !== null &&
+        'error' in data &&
+        typeof data.error === 'string'
+          ? data.error
+          : 'Unable to load categories'
+      throw new Error(errorMessage)
+    }
+
+    const categories = data as ItemCategory[]
+    cachedItemCategories.set(cacheScope, {
+      categories,
+      cachedAt: Date.now(),
+    })
+    return categories
+  })()
+  pendingItemCategoryRequests.set(cacheScope, request)
+
+  try {
+    return await request
+  } finally {
+    if (pendingItemCategoryRequests.get(cacheScope) === request) {
+      pendingItemCategoryRequests.delete(cacheScope)
+    }
+  }
+}
+
+const cacheInstallmentDetails = (
+  installment: SavedInstallment,
+  cacheScope: string
+) => {
+  const cachedAt = Date.now()
+  for (const [cacheKey, cached] of installmentDetailsCache) {
+    if (cachedAt - cached.cachedAt >= dashboardCacheDuration) {
+      installmentDetailsCache.delete(cacheKey)
+    }
+  }
+  installmentDetailsCache.set(
+    getInstallmentCacheKey(cacheScope, installment.id),
+    {
+      installment,
+      cachedAt,
+    }
+  )
+}
+
+const fetchInstallmentDetails = async (
+  installmentId: string,
+  cacheScope: string
+): Promise<SavedInstallment> => {
+  const cacheKey = getInstallmentCacheKey(cacheScope, installmentId)
+  const cached = installmentDetailsCache.get(cacheKey)
+  if (cached && Date.now() - cached.cachedAt < dashboardCacheDuration) {
+    return cached.installment
+  }
+  installmentDetailsCache.delete(cacheKey)
+
+  const pendingRequest = pendingInstallmentDetailRequests.get(cacheKey)
+  if (pendingRequest) return pendingRequest
+
+  const request = (async () => {
+    const response = await fetch(
+      `/api/installments/${encodeURIComponent(installmentId)}`
+    )
+    const responseData: unknown = await response.json()
+    if (!response.ok) {
+      const errorMessage =
+        typeof responseData === 'object' &&
+        responseData !== null &&
+        'error' in responseData &&
+        typeof responseData.error === 'string'
+          ? responseData.error
+          : 'Unable to load installment details'
+      throw new Error(errorMessage)
+    }
+
+    const installment = responseData as SavedInstallment
+    cacheInstallmentDetails(installment, cacheScope)
+    return installment
+  })()
+  const trackedRequest = request.finally(() => {
+    if (pendingInstallmentDetailRequests.get(cacheKey) === trackedRequest) {
+      pendingInstallmentDetailRequests.delete(cacheKey)
+    }
+  })
+  pendingInstallmentDetailRequests.set(cacheKey, trackedRequest)
+  return trackedRequest
+}
+
+const fetchInstallmentSummaries = async (
+  cacheScope: string
+): Promise<InstallmentSummary[]> => {
+  const cached = cachedInstallmentSummaries.get(cacheScope)
+  if (cached && Date.now() - cached.cachedAt < dashboardCacheDuration) {
+    return cached.summaries
+  }
+  const pendingRequest = pendingInstallmentSummariesRequests.get(cacheScope)
+  if (pendingRequest) {
+    return pendingRequest
+  }
+
+  const request = (async () => {
+    const response = await fetch('/api/installments')
+    const data: unknown = await response.json()
+    if (!response.ok) {
+      const errorMessage =
+        typeof data === 'object' &&
+        data !== null &&
+        'error' in data &&
+        typeof data.error === 'string'
+          ? data.error
+          : 'Unable to load installments'
+      throw new Error(errorMessage)
+    }
+    const summaries = data as InstallmentSummary[]
+    cachedInstallmentSummaries.set(cacheScope, {
+      summaries,
+      cachedAt: Date.now(),
+    })
+    return summaries
+  })()
+  pendingInstallmentSummariesRequests.set(cacheScope, request)
+
+  try {
+    return await request
+  } finally {
+    if (pendingInstallmentSummariesRequests.get(cacheScope) === request) {
+      pendingInstallmentSummariesRequests.delete(cacheScope)
+    }
+  }
 }
 
 const categoryIcons = {
@@ -113,14 +327,24 @@ const getLocalDateString = () => {
 
 export default function DashboardPage() {
   const { data: session } = useSession()
+  const cacheScope = session?.user?.id ?? 'anonymous'
   const lastClickedInput = useRef<HTMLInputElement | null>(null)
   const selectionIsActive = useRef(false)
   const draggedCategoryId = useRef<string | null>(null)
   const [categories, setCategories] = useState<ItemCategory[]>([])
   const [savedInstallments, setSavedInstallments] = useState<
-    SavedInstallment[]
+    InstallmentSummary[]
   >([])
   const [selectedInstallmentId, setSelectedInstallmentId] = useState<
+    string | null
+  >(null)
+  const [selectedInstallment, setSelectedInstallment] =
+    useState<SavedInstallment | null>(null)
+  const [isLoadingSelectedInstallment, setIsLoadingSelectedInstallment] =
+    useState(false)
+  const [selectedInstallmentError, setSelectedInstallmentError] = useState('')
+  const selectionRequestId = useRef(0)
+  const [copyingInstallmentId, setCopyingInstallmentId] = useState<
     string | null
   >(null)
   const [installmentsLoading, setInstallmentsLoading] = useState(true)
@@ -195,43 +419,72 @@ export default function DashboardPage() {
   const [payerName, setPayerName] = useState<string>('')
   const [payerIdCardNumber, setPayerIdCardNumber] = useState<string>('')
 
-  const selectInstallment = useCallback((installment: SavedInstallment) => {
-    setSelectedInstallmentId(installment.id)
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(selectedInstallmentStorageKey, installment.id)
-    }
-    setScheduleDateDrafts({})
-    setItemCategory(installment.itemCategory)
-    setItemDescription(installment.itemDescription)
-    setFullPrice(installment.fullPrice)
-    setDownPayment(installment.downPayment)
-    setMonthlyInterestRate(
-      Number((installment.monthlyInterestRate * 100).toFixed(1))
-    )
-    setTotalMonths(installment.totalMonths)
-    setCustomMonthlyPayment(installment.customMonthlyPayment?.toString() ?? '')
-    setPaymentStartDate(installment.paymentStartDate?.slice(0, 10) ?? '')
-    setInvoiceIssueDate(installment.invoiceIssueDate?.slice(0, 10) ?? '')
-    setPayerName(installment.payerName ?? '')
-    setPayerIdCardNumber(installment.payerIdCardNumber ?? '')
-    setPaymentDate(getLocalDateString())
-    setPaymentMessage('')
-    setPaymentError(false)
-    setSaveMessage('')
-    setSaveError(false)
-  }, [])
+  const selectInstallment = useCallback(
+    async (installmentOrId: SavedInstallment | string) => {
+      const requestId = ++selectionRequestId.current
+      setIsLoadingSelectedInstallment(true)
+      setSelectedInstallmentError('')
+      try {
+        const installment =
+          typeof installmentOrId === 'string'
+            ? await fetchInstallmentDetails(installmentOrId, cacheScope)
+            : installmentOrId
+        if (requestId !== selectionRequestId.current) return
+
+        cacheInstallmentDetails(installment, cacheScope)
+        setSelectedInstallmentId(installment.id)
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem(
+            selectedInstallmentStorageKey,
+            installment.id
+          )
+        }
+        setSelectedInstallment(installment)
+        setScheduleDateDrafts({})
+        setItemCategory(installment.itemCategory)
+        setItemDescription(installment.itemDescription)
+        setFullPrice(installment.fullPrice)
+        setDownPayment(installment.downPayment)
+        setMonthlyInterestRate(
+          Number((installment.monthlyInterestRate * 100).toFixed(1))
+        )
+        setTotalMonths(installment.totalMonths)
+        setCustomMonthlyPayment(
+          installment.customMonthlyPayment?.toString() ?? ''
+        )
+        setPaymentStartDate(installment.paymentStartDate?.slice(0, 10) ?? '')
+        setInvoiceIssueDate(installment.invoiceIssueDate?.slice(0, 10) ?? '')
+        setPayerName(installment.payerName ?? '')
+        setPayerIdCardNumber(installment.payerIdCardNumber ?? '')
+        setPaymentDate(getLocalDateString())
+        setPaymentMessage('')
+        setPaymentError(false)
+        setSaveMessage('')
+        setSaveError(false)
+      } catch (error) {
+        if (requestId === selectionRequestId.current) {
+          setSelectedInstallmentError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load installment details'
+          )
+        }
+      } finally {
+        if (requestId === selectionRequestId.current) {
+          setIsLoadingSelectedInstallment(false)
+        }
+      }
+    },
+    [cacheScope]
+  )
 
   useEffect(() => {
     const loadCategories = async () => {
       try {
-        const response = await fetch('/api/item-categories')
-        const data = await response.json()
-        if (!response.ok) {
-          throw new Error(data.error || 'Unable to load categories')
-        }
+        const data = await fetchItemCategories(cacheScope)
         setCategories(data)
         setItemCategory((current) =>
-          data.some((category: { name: string }) => category.name === current)
+          data.some((category) => category.name === current)
             ? current
             : (data[0]?.name ?? '')
         )
@@ -245,25 +498,21 @@ export default function DashboardPage() {
     }
 
     void loadCategories()
-  }, [])
+  }, [cacheScope])
 
   useEffect(() => {
     const loadInstallments = async () => {
       try {
-        const response = await fetch('/api/installments')
-        const data = await response.json()
-        if (!response.ok) {
-          throw new Error(data.error || 'Unable to load installments')
-        }
-        setSavedInstallments(data)
+        const installmentSummaries = await fetchInstallmentSummaries(cacheScope)
+        setSavedInstallments(installmentSummaries)
         const rememberedId = window.localStorage.getItem(
           selectedInstallmentStorageKey
         )
-        const rememberedInstallment = data.find(
-          (installment: SavedInstallment) => installment.id === rememberedId
+        const rememberedInstallment = installmentSummaries.find(
+          (installment) => installment.id === rememberedId
         )
         if (rememberedInstallment) {
-          selectInstallment(rememberedInstallment)
+          void selectInstallment(rememberedInstallment.id)
         } else if (rememberedId) {
           window.localStorage.removeItem(selectedInstallmentStorageKey)
         }
@@ -277,7 +526,7 @@ export default function DashboardPage() {
     }
 
     void loadInstallments()
-  }, [selectInstallment])
+  }, [cacheScope, selectInstallment])
 
   const reorderCategories = async (targetId: string) => {
     const sourceId = draggedCategoryId.current
@@ -315,6 +564,7 @@ export default function DashboardPage() {
       if (!response.ok) {
         throw new Error(data.error || 'Unable to save category order')
       }
+      invalidateItemCategoriesCache(cacheScope)
       setCategoryMessage('Category order saved.')
     } catch (error) {
       setCategories(previousCategories)
@@ -339,10 +589,6 @@ export default function DashboardPage() {
     paymentStartDate
   )
 
-  const selectedInstallment =
-    savedInstallments.find(
-      (installment) => installment.id === selectedInstallmentId
-    ) ?? null
   const savedSchedule = selectedInstallment?.scheduleEntries ?? []
   const outstandingPrincipal =
     Math.round(
@@ -408,7 +654,11 @@ export default function DashboardPage() {
     : calculation.mainSchedule.map(() => ({ isPaid: false }))
 
   const startNewInstallment = () => {
+    selectionRequestId.current += 1
     setSelectedInstallmentId(null)
+    setSelectedInstallment(null)
+    setIsLoadingSelectedInstallment(false)
+    setSelectedInstallmentError('')
     window.localStorage.removeItem(selectedInstallmentStorageKey)
     setScheduleDateDrafts({})
     setItemCategory(
@@ -416,6 +666,7 @@ export default function DashboardPage() {
         categories[0]?.name ??
         ''
     )
+    setPaymentDate(getLocalDateString())
     setItemDescription('')
     setFullPrice(0)
     setDownPayment(0)
@@ -439,36 +690,45 @@ export default function DashboardPage() {
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const copyInstallmentToNewDraft = (installment: SavedInstallment) => {
-    setSelectedInstallmentId(null)
-    window.localStorage.removeItem(selectedInstallmentStorageKey)
-    setScheduleDateDrafts({})
-    setItemCategory(installment.itemCategory)
-    setItemDescription(installment.itemDescription)
-    setFullPrice(installment.fullPrice)
-    setDownPayment(installment.downPayment)
-    setMonthlyInterestRate(
-      Number((installment.monthlyInterestRate * 100).toFixed(1))
-    )
-    setTotalMonths(installment.totalMonths)
-    setCustomMonthlyPayment(installment.customMonthlyPayment?.toString() ?? '')
-    setPaymentStartDate(installment.paymentStartDate?.slice(0, 10) ?? '')
-    setInvoiceIssueDate(installment.invoiceIssueDate?.slice(0, 10) ?? '')
-    setPayerName(installment.payerName ?? '')
-    setPayerIdCardNumber(installment.payerIdCardNumber ?? '')
-    setPaymentDate(getLocalDateString())
-    setPaymentMessage('')
-    setPaymentError(false)
-    setSaveMessage(
-      'Copied installment details to a new draft. Payment history was not copied.'
-    )
-    setSaveError(false)
-    document
-      .getElementById('installment-form')
-      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const copyInstallmentToNewDraft = async (installment: InstallmentSummary) => {
+    setCopyingInstallmentId(installment.id)
+    setInstallmentActionMessage('')
+    setInstallmentActionError(false)
+    try {
+      const details = await fetchInstallmentDetails(installment.id, cacheScope)
+      startNewInstallment()
+      setItemCategory(details.itemCategory)
+      setItemDescription(details.itemDescription)
+      setFullPrice(details.fullPrice)
+      setDownPayment(details.downPayment)
+      setMonthlyInterestRate(
+        Number((details.monthlyInterestRate * 100).toFixed(1))
+      )
+      setTotalMonths(details.totalMonths)
+      setCustomMonthlyPayment(details.customMonthlyPayment?.toString() ?? '')
+      setPaymentStartDate(details.paymentStartDate?.slice(0, 10) ?? '')
+      setInvoiceIssueDate(details.invoiceIssueDate?.slice(0, 10) ?? '')
+      setPayerName(details.payerName ?? '')
+      setPayerIdCardNumber(details.payerIdCardNumber ?? '')
+      setSaveMessage(
+        'Copied installment details to a new draft. Payment history was not copied.'
+      )
+      document
+        .getElementById('installment-form')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    } catch (error) {
+      setInstallmentActionError(true)
+      setInstallmentActionMessage(
+        error instanceof Error
+          ? error.message
+          : 'Unable to load installment details'
+      )
+    } finally {
+      setCopyingInstallmentId(null)
+    }
   }
 
-  const performInstallmentDelete = async (installment: SavedInstallment) => {
+  const performInstallmentDelete = async (installment: InstallmentSummary) => {
     setDeletingInstallmentId(installment.id)
     setInstallmentActionMessage('')
     setInstallmentActionError(false)
@@ -482,8 +742,13 @@ export default function DashboardPage() {
         throw new Error(data.error || 'Unable to delete installment')
       }
 
+      invalidateInstallmentSummariesCache(cacheScope)
+      invalidateItemCategoriesCache(cacheScope)
       setSavedInstallments((current) =>
         current.filter((item) => item.id !== installment.id)
+      )
+      installmentDetailsCache.delete(
+        getInstallmentCacheKey(cacheScope, installment.id)
       )
       setCategories((current) =>
         current.map((category) =>
@@ -508,7 +773,7 @@ export default function DashboardPage() {
     }
   }
 
-  const confirmInstallmentDelete = (installment: SavedInstallment) => {
+  const confirmInstallmentDelete = (installment: InstallmentSummary) => {
     setConfirmation({
       title: 'Delete installment?',
       message: `Permanently delete "${installment.itemDescription}", its schedule, and all recorded payment history? This cannot be undone.`,
@@ -526,7 +791,7 @@ export default function DashboardPage() {
     paymentType: InstallmentPayment['paymentType'],
     scheduleEntryId?: string
   ) => {
-    if (!selectedInstallmentId) return
+    if (!selectedInstallmentId || isLoadingSelectedInstallment) return
 
     const recordedPaymentDate =
       paymentType === 'INSTALLMENT' ? getLocalDateString() : paymentDate
@@ -562,12 +827,13 @@ export default function DashboardPage() {
       }
 
       const data = responseData as SavedInstallment
+      invalidateInstallmentSummariesCache(cacheScope)
       setSavedInstallments((current) =>
         current.map((installment) =>
-          installment.id === data.id ? data : installment
+          installment.id === data.id ? toInstallmentSummary(data) : installment
         )
       )
-      selectInstallment(data)
+      void selectInstallment(data)
       setPaymentMessage(
         paymentType === 'PAYOFF'
           ? 'Full payoff recorded. Remaining schedule entries are settled.'
@@ -587,7 +853,13 @@ export default function DashboardPage() {
     entryId: string,
     paymentDateValue: string
   ) => {
-    if (!selectedInstallmentId || !selectedInstallment) return
+    if (
+      !selectedInstallmentId ||
+      !selectedInstallment ||
+      isLoadingSelectedInstallment
+    ) {
+      return
+    }
     const entry = selectedInstallment.scheduleEntries.find(
       (scheduleEntry) => scheduleEntry.id === entryId
     )
@@ -601,20 +873,17 @@ export default function DashboardPage() {
     const installmentId = selectedInstallmentId
     const paymentDate = paymentDateValue || null
     const updateScheduleDate = (date: string | null) => {
-      setSavedInstallments((current) =>
-        current.map((installment) =>
-          installment.id === installmentId
-            ? {
-                ...installment,
-                scheduleEntries: installment.scheduleEntries.map(
-                  (scheduleEntry) =>
-                    scheduleEntry.id === entryId
-                      ? { ...scheduleEntry, paymentDate: date }
-                      : scheduleEntry
-                ),
-              }
-            : installment
-        )
+      setSelectedInstallment((current) =>
+        current?.id === installmentId
+          ? {
+              ...current,
+              scheduleEntries: current.scheduleEntries.map((scheduleEntry) =>
+                scheduleEntry.id === entryId
+                  ? { ...scheduleEntry, paymentDate: date }
+                  : scheduleEntry
+              ),
+            }
+          : current
       )
     }
 
@@ -644,11 +913,8 @@ export default function DashboardPage() {
       }
 
       const data = responseData as SavedInstallment
-      setSavedInstallments((current) =>
-        current.map((installment) =>
-          installment.id === data.id ? data : installment
-        )
-      )
+      cacheInstallmentDetails(data, cacheScope)
+      setSelectedInstallment(data)
       setScheduleDateDrafts((current) => {
         const remaining = { ...current }
         delete remaining[entryId]
@@ -667,7 +933,13 @@ export default function DashboardPage() {
   }
 
   const confirmPayoff = () => {
-    if (!selectedInstallment || outstandingPrincipal <= 0) return
+    if (
+      !selectedInstallment ||
+      isLoadingSelectedInstallment ||
+      outstandingPrincipal <= 0
+    ) {
+      return
+    }
 
     setConfirmation({
       title: 'Confirm full payoff',
@@ -694,6 +966,7 @@ export default function DashboardPage() {
       if (!response.ok) {
         throw new Error(data.error || 'Unable to add category')
       }
+      invalidateItemCategoriesCache(cacheScope)
       setCategories((current) =>
         [...current, data].sort((a, b) => a.sortOrder - b.sortOrder)
       )
@@ -731,6 +1004,8 @@ export default function DashboardPage() {
         throw new Error(data.error || 'Unable to update category')
       }
 
+      invalidateInstallmentSummariesCache(cacheScope)
+      invalidateItemCategoriesCache(cacheScope)
       setCategories((current) =>
         current.map((item) =>
           item.id === category.id
@@ -748,6 +1023,20 @@ export default function DashboardPage() {
             ? { ...installment, itemCategory: data.name }
             : installment
         )
+      )
+      for (const [cacheKey, cached] of installmentDetailsCache) {
+        if (!cacheKey.startsWith(`${cacheScope}:`)) continue
+        if (cached.installment.itemCategory === category.name) {
+          cacheInstallmentDetails(
+            { ...cached.installment, itemCategory: data.name },
+            cacheScope
+          )
+        }
+      }
+      setSelectedInstallment((current) =>
+        current?.itemCategory === category.name
+          ? { ...current, itemCategory: data.name }
+          : current
       )
       setItemCategory((current) =>
         current === category.name ? data.name : current
@@ -820,6 +1109,7 @@ export default function DashboardPage() {
         throw new Error(data.error || 'Unable to delete category')
       }
 
+      invalidateItemCategoriesCache(cacheScope)
       const remainingCategories = categories.filter(
         (item) => item.id !== category.id
       )
@@ -862,6 +1152,7 @@ export default function DashboardPage() {
   }
 
   const saveInstallment = async () => {
+    if (isLoadingSelectedInstallment) return
     const editingInstallmentId = selectedInstallmentId
     const previousCategory = selectedInstallment?.itemCategory
     setIsSaving(true)
@@ -905,8 +1196,13 @@ export default function DashboardPage() {
       }
       const data = responseData as SavedInstallment
 
+      invalidateInstallmentSummariesCache(cacheScope)
+      invalidateItemCategoriesCache(cacheScope)
       setSavedInstallments((current) =>
-        [data, ...current.filter((installment) => installment.id !== data.id)]
+        [
+          toInstallmentSummary(data),
+          ...current.filter((installment) => installment.id !== data.id),
+        ]
           .slice()
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       )
@@ -926,7 +1222,7 @@ export default function DashboardPage() {
           })
         )
       }
-      selectInstallment(data)
+      void selectInstallment(data)
       setSaveMessage(
         editingInstallmentId
           ? 'Installment updated.'
@@ -968,7 +1264,8 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={startNewInstallmentFromHeader}
-            className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 px-2.5 py-2 text-xs font-semibold text-white shadow-lg shadow-blue-950/30 transition hover:from-blue-500 hover:to-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 max-[350px]:w-full max-[350px]:flex-none sm:w-auto sm:flex-none sm:px-4 sm:text-sm"
+            disabled={copyingInstallmentId !== null}
+            className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 px-2.5 py-2 text-xs font-semibold text-white shadow-lg shadow-blue-950/30 transition hover:from-blue-500 hover:to-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 disabled:cursor-not-allowed disabled:opacity-60 max-[350px]:w-full max-[350px]:flex-none sm:w-auto sm:flex-none sm:px-4 sm:text-sm"
           >
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15">
               <Plus className="h-4 w-4" />
@@ -1023,6 +1320,16 @@ export default function DashboardPage() {
             {installmentsError}
           </p>
         )}
+        {isLoadingSelectedInstallment && (
+          <p role="status" className="mb-3 text-sm text-blue-300">
+            Loading selected installment details...
+          </p>
+        )}
+        {selectedInstallmentError && (
+          <p role="alert" className="mb-3 text-sm text-red-400">
+            {selectedInstallmentError}
+          </p>
+        )}
         {installmentActionMessage && (
           <p
             role={installmentActionError ? 'alert' : 'status'}
@@ -1042,15 +1349,10 @@ export default function DashboardPage() {
             className="grid max-h-96 grid-cols-1 gap-3 overflow-y-auto overscroll-contain pr-2 sm:grid-cols-2 xl:grid-cols-3"
           >
             {savedInstallments.map((installment) => {
-              const paymentEntries = installment.scheduleEntries.filter(
-                (entry) => entry.totalPayment > 0
-              )
-              const paidCount = paymentEntries.filter(
-                (entry) => entry.isPaid
-              ).length
-              const remainingCount = paymentEntries.length - paidCount
-              const paymentProgress = paymentEntries.length
-                ? (paidCount / paymentEntries.length) * 100
+              const paymentCount =
+                installment.paidCount + installment.remainingCount
+              const paymentProgress = paymentCount
+                ? (installment.paidCount / paymentCount) * 100
                 : 0
 
               return (
@@ -1064,8 +1366,16 @@ export default function DashboardPage() {
                 >
                   <button
                     type="button"
-                    onClick={() => selectInstallment(installment)}
-                    disabled={deletingInstallmentId !== null}
+                    onClick={() => {
+                      if (selectedInstallmentId !== installment.id) {
+                        void selectInstallment(installment.id)
+                      }
+                    }}
+                    disabled={
+                      isLoadingSelectedInstallment ||
+                      copyingInstallmentId !== null ||
+                      deletingInstallmentId !== null
+                    }
                     className="w-full text-left"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -1089,10 +1399,10 @@ export default function DashboardPage() {
                     <div className="mt-3 space-y-1.5">
                       <div className="flex justify-between gap-2 text-[10px] font-medium">
                         <span className="text-emerald-400">
-                          Paid: {paidCount}
+                          Paid: {installment.paidCount}
                         </span>
                         <span className="text-amber-400">
-                          Remaining: {remainingCount}
+                          Remaining: {installment.remainingCount}
                         </span>
                       </div>
                       <div className="h-1.5 overflow-hidden rounded-full bg-slate-700">
@@ -1106,17 +1416,29 @@ export default function DashboardPage() {
                   <div className="mt-3 flex gap-2">
                     <button
                       type="button"
-                      onClick={() => copyInstallmentToNewDraft(installment)}
-                      disabled={deletingInstallmentId !== null}
+                      onClick={() =>
+                        void copyInstallmentToNewDraft(installment)
+                      }
+                      disabled={
+                        isLoadingSelectedInstallment ||
+                        copyingInstallmentId !== null ||
+                        deletingInstallmentId !== null
+                      }
                       className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Copy className="h-3.5 w-3.5" />
-                      Copy to new
+                      {copyingInstallmentId === installment.id
+                        ? 'Loading...'
+                        : 'Copy to new'}
                     </button>
                     <button
                       type="button"
                       onClick={() => confirmInstallmentDelete(installment)}
-                      disabled={deletingInstallmentId !== null}
+                      disabled={
+                        isLoadingSelectedInstallment ||
+                        copyingInstallmentId !== null ||
+                        deletingInstallmentId !== null
+                      }
                       className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-red-900/70 px-3 py-1.5 text-xs font-medium text-red-300 transition hover:border-red-500 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1501,6 +1823,7 @@ export default function DashboardPage() {
                 onClick={saveInstallment}
                 disabled={
                   isSaving ||
+                  isLoadingSelectedInstallment ||
                   hasRecordedPayments ||
                   (selectedInstallmentId !== null && !hasInstallmentChanges) ||
                   !itemCategory ||
@@ -1608,7 +1931,14 @@ export default function DashboardPage() {
 
         {/* Right Column: Calculations & Tables */}
         <div className="lg:col-span-8 space-y-8">
-          {selectedInstallment ? (
+          {isLoadingSelectedInstallment && !selectedInstallment ? (
+            <div
+              role="status"
+              className="rounded-2xl border border-slate-700 bg-slate-800 p-5 text-sm text-blue-300 shadow-xl"
+            >
+              Loading selected installment details and schedule...
+            </div>
+          ) : selectedInstallment ? (
             <>
               <div className="space-y-2 rounded-2xl border border-slate-700 bg-slate-800 px-3 py-5 shadow-xl sm:p-5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-blue-400">
@@ -1667,6 +1997,7 @@ export default function DashboardPage() {
                     onClick={confirmPayoff}
                     disabled={
                       isRecordingPayment ||
+                      isLoadingSelectedInstallment ||
                       outstandingPrincipal <= 0 ||
                       !paymentDate
                     }
@@ -1741,7 +2072,10 @@ export default function DashboardPage() {
                                   [row.id]: event.target.value,
                                 }))
                               }
-                              disabled={savingScheduleDateEntryId !== null}
+                              disabled={
+                                isLoadingSelectedInstallment ||
+                                savingScheduleDateEntryId !== null
+                              }
                               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 disabled:opacity-60"
                             />
                             <button
@@ -1754,6 +2088,7 @@ export default function DashboardPage() {
                               }
                               disabled={
                                 savingScheduleDateEntryId !== null ||
+                                isLoadingSelectedInstallment ||
                                 scheduleDateValue(row) ===
                                   (row.paymentDate?.slice(0, 10) ?? '')
                               }
@@ -1800,7 +2135,10 @@ export default function DashboardPage() {
                                 onClick={() =>
                                   void recordPayment('INSTALLMENT', row.id)
                                 }
-                                disabled={isRecordingPayment}
+                                disabled={
+                                  isRecordingPayment ||
+                                  isLoadingSelectedInstallment
+                                }
                                 className="whitespace-nowrap rounded-md bg-emerald-700 px-2 py-1 text-[10px] font-semibold text-white no-underline hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {isRecordingPayment

@@ -29,39 +29,77 @@ export async function GET() {
   const installments = await prisma.installmentPlan.findMany({
     where: { userId: user.id },
     orderBy: { createdAt: 'desc' },
-    include: {
-      scheduleEntries: true,
-      payments: { select: { scheduleEntryId: true, paymentType: true } },
+    select: {
+      id: true,
+      itemCategory: true,
+      itemDescription: true,
+      fullPrice: true,
+      downPayment: true,
+      monthlyInterestRate: true,
+      totalMonths: true,
+      monthlyPayment: true,
+      customMonthlyPayment: true,
+      paymentStartDate: true,
+      createdAt: true,
+      _count: { select: { scheduleEntries: true } },
+      scheduleEntries: {
+        where: { monthIndex: 0, isPaid: true },
+        select: { id: true },
+      },
     },
   })
 
-  for (const installment of installments) {
-    if (installment.scheduleEntries.length > 0) {
-      const upfrontEntry = installment.scheduleEntries.find(
-        (entry) => entry.monthIndex === 0
-      )
-      const upfrontHasRecordedPayment =
-        upfrontEntry &&
-        installment.payments.some(
-          (payment) =>
-            payment.scheduleEntryId === upfrontEntry.id ||
-            payment.paymentType === 'PAYOFF'
-        )
-      if (upfrontEntry?.isPaid && !upfrontHasRecordedPayment) {
-        await prisma.installmentScheduleEntry.updateMany({
-          where: {
-            id: upfrontEntry.id,
-            isPaid: true,
-          },
-          data: {
-            isPaid: false,
-            paidAt: null,
-          },
-        })
-      }
-      continue
-    }
+  const installmentIds = installments.map((installment) => installment.id)
+  const upfrontEntries = installments.flatMap((installment) =>
+    installment.scheduleEntries.map((entry) => ({
+      id: entry.id,
+      installmentPlanId: installment.id,
+    }))
+  )
 
+  if (upfrontEntries.length > 0) {
+    const upfrontPayments = await prisma.installmentPayment.findMany({
+      where: {
+        installmentPlanId: { in: installmentIds },
+        OR: [
+          { scheduleEntryId: { in: upfrontEntries.map((entry) => entry.id) } },
+          { paymentType: 'PAYOFF' },
+        ],
+      },
+      select: {
+        installmentPlanId: true,
+        scheduleEntryId: true,
+        paymentType: true,
+      },
+    })
+    const paidUpfrontEntryIds = new Set(
+      upfrontPayments.flatMap((payment) =>
+        payment.scheduleEntryId ? [payment.scheduleEntryId] : []
+      )
+    )
+    const paidOffInstallmentIds = new Set(
+      upfrontPayments
+        .filter((payment) => payment.paymentType === 'PAYOFF')
+        .map((payment) => payment.installmentPlanId)
+    )
+    const staleUpfrontEntryIds = upfrontEntries
+      .filter(
+        (entry) =>
+          !paidUpfrontEntryIds.has(entry.id) &&
+          !paidOffInstallmentIds.has(entry.installmentPlanId)
+      )
+      .map((entry) => entry.id)
+
+    if (staleUpfrontEntryIds.length > 0) {
+      await prisma.installmentScheduleEntry.updateMany({
+        where: { id: { in: staleUpfrontEntryIds }, isPaid: true },
+        data: { isPaid: false, paidAt: null },
+      })
+    }
+  }
+
+  const missingScheduleEntries = installments.flatMap((installment) => {
+    if (installment._count.scheduleEntries > 0) return []
     const calculation = calculateInstallments(
       installment.fullPrice,
       installment.downPayment,
@@ -70,22 +108,59 @@ export async function GET() {
       installment.customMonthlyPayment ?? undefined,
       installment.paymentStartDate?.toISOString().slice(0, 10)
     )
+    return createScheduleEntryData(installment.id, calculation.mainSchedule)
+  })
+
+  if (missingScheduleEntries.length > 0) {
     await prisma.installmentScheduleEntry.createMany({
-      data: createScheduleEntryData(installment.id, calculation.mainSchedule),
+      data: missingScheduleEntries,
       skipDuplicates: true,
     })
   }
 
-  const installmentsWithPayments = await prisma.installmentPlan.findMany({
-    where: { userId: user.id },
-    orderBy: { createdAt: 'desc' },
-    include: {
-      scheduleEntries: { orderBy: { monthIndex: 'asc' } },
-      payments: { orderBy: { paymentDate: 'asc' } },
-    },
-  })
+  const scheduleCounts =
+    installmentIds.length > 0
+      ? await prisma.installmentScheduleEntry.groupBy({
+          by: ['installmentPlanId', 'isPaid'],
+          where: {
+            installmentPlanId: { in: installmentIds },
+            totalPayment: { gt: 0 },
+          },
+          _count: { _all: true },
+        })
+      : []
+  const countsByInstallment = new Map<
+    string,
+    { paidCount: number; remainingCount: number }
+  >()
+  for (const count of scheduleCounts) {
+    const totals = countsByInstallment.get(count.installmentPlanId) ?? {
+      paidCount: 0,
+      remainingCount: 0,
+    }
+    if (count.isPaid) {
+      totals.paidCount = count._count._all
+    } else {
+      totals.remainingCount = count._count._all
+    }
+    countsByInstallment.set(count.installmentPlanId, totals)
+  }
 
-  return NextResponse.json(installmentsWithPayments)
+  return NextResponse.json(
+    installments.map((installment) => ({
+      id: installment.id,
+      itemCategory: installment.itemCategory,
+      itemDescription: installment.itemDescription,
+      fullPrice: installment.fullPrice,
+      totalMonths: installment.totalMonths,
+      monthlyPayment: installment.monthlyPayment,
+      createdAt: installment.createdAt,
+      ...(countsByInstallment.get(installment.id) ?? {
+        paidCount: 0,
+        remainingCount: 0,
+      }),
+    }))
+  )
 }
 
 export async function POST(request: Request) {
