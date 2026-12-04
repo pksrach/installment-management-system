@@ -4,6 +4,7 @@ import Image from 'next/image'
 import { signOut, useSession } from 'next-auth/react'
 import { LogOut, Plus } from 'lucide-react'
 import { useState } from 'react'
+import { clearDashboardSessionCache } from '../data'
 
 type DashboardHeaderProps = {
   onStartNewInstallment: () => void
@@ -87,7 +88,10 @@ export default function DashboardHeader({
           </div>
           <button
             type="button"
-            onClick={() => signOut({ callbackUrl: '/login' })}
+            onClick={() => {
+              clearDashboardSessionCache()
+              void signOut({ callbackUrl: '/login' })
+            }}
             aria-label="Sign out"
             className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-700 hover:text-red-400 sm:p-2"
             title="Sign Out"

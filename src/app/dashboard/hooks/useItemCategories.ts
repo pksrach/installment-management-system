@@ -8,11 +8,10 @@ import {
   type SetStateAction,
 } from 'react'
 import {
-  cacheInstallmentDetails,
   fetchItemCategories,
+  invalidateInstallmentDetailsCache,
   invalidateInstallmentSummariesCache,
   invalidateItemCategoriesCache,
-  installmentDetailsCache,
 } from '../data'
 import type {
   InstallmentSummary,
@@ -175,6 +174,7 @@ export default function useItemCategories({
 
       invalidateInstallmentSummariesCache(cacheScope)
       invalidateItemCategoriesCache(cacheScope)
+      invalidateInstallmentDetailsCache(cacheScope)
       setCategories((current) =>
         current.map((item) =>
           item.id === category.id
@@ -193,15 +193,6 @@ export default function useItemCategories({
             : installment
         )
       )
-      for (const [cacheKey, cached] of installmentDetailsCache) {
-        if (!cacheKey.startsWith(`${cacheScope}:`)) continue
-        if (cached.installment.itemCategory === category.name) {
-          cacheInstallmentDetails(
-            { ...cached.installment, itemCategory: data.name },
-            cacheScope
-          )
-        }
-      }
       setSelectedInstallment((current) =>
         current?.itemCategory === category.name
           ? { ...current, itemCategory: data.name }

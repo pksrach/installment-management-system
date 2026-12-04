@@ -24,8 +24,7 @@ import {
   fetchInstallmentDetails,
   fetchInstallmentSummaries,
   getLocalDateString,
-  getInstallmentCacheKey,
-  installmentDetailsCache,
+  invalidateInstallmentDetailsCache,
   invalidateInstallmentSummariesCache,
   invalidateItemCategoriesCache,
   selectedInstallmentStorageKey,
@@ -403,9 +402,7 @@ export default function DashboardPage() {
       setSavedInstallments((current) =>
         current.filter((item) => item.id !== installment.id)
       )
-      installmentDetailsCache.delete(
-        getInstallmentCacheKey(cacheScope, installment.id)
-      )
+      invalidateInstallmentDetailsCache(cacheScope, installment.id)
       setCategories((current) =>
         current.map((category) =>
           category.name === installment.itemCategory

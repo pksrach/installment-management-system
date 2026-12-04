@@ -16,7 +16,22 @@ export interface ExportPaymentStatus {
   paymentDate?: string
 }
 
-function downloadBlob(blob: Blob, filename: string) {
+async function deliverExportFile(blob: Blob, filename: string) {
+  const file = new File([blob], filename, { type: blob.type })
+  const isAppleMobile =
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+
+  if (isAppleMobile && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename })
+      return
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return
+      console.error('Unable to share exported file', error)
+    }
+  }
+
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -76,7 +91,7 @@ async function loadLogoDataUrl() {
   return canvas.toDataURL('image/png')
 }
 
-export function exportToExcel(
+export async function exportToExcel(
   calc: CalculationResult,
   itemCategory: string,
   itemDescription: string,
@@ -160,7 +175,7 @@ export function exportToExcel(
   XLSX.utils.book_append_sheet(wb, wsCustomer, 'Customer Schedule')
 
   const workbook = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
-  downloadBlob(
+  await deliverExportFile(
     new Blob([workbook], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     }),
@@ -168,7 +183,7 @@ export function exportToExcel(
   )
 }
 
-export function exportInternalAccountingToPDF(
+export async function exportInternalAccountingToPDF(
   calc: CalculationResult,
   itemCategory: string,
   itemDescription: string,
@@ -267,7 +282,7 @@ export function exportInternalAccountingToPDF(
       strikeThroughPaidCell(internalDoc, paymentStatuses, data),
   })
 
-  downloadBlob(
+  await deliverExportFile(
     internalDoc.output('blob'),
     `${filePrefix}_Internal_Accounting.pdf`
   )
@@ -442,10 +457,13 @@ export async function exportCustomerInvoiceToPDF(
   customerDoc.rect(14, fingerprintBoxY, columnWidth, 18)
   customerDoc.rect(rightColumnX, fingerprintBoxY, columnWidth, 18)
 
-  downloadBlob(customerDoc.output('blob'), `${filePrefix}_Customer_Receipt.pdf`)
+  await deliverExportFile(
+    customerDoc.output('blob'),
+    `${filePrefix}_Customer_Receipt.pdf`
+  )
 }
 
-export function exportCustomerScheduleToPDF(
+export async function exportCustomerScheduleToPDF(
   calc: CalculationResult,
   itemCategory: string,
   itemDescription: string,
@@ -502,7 +520,7 @@ export function exportCustomerScheduleToPDF(
       strikeThroughPaidCell(customerDoc, paymentStatuses, data),
   })
 
-  downloadBlob(
+  await deliverExportFile(
     customerDoc.output('blob'),
     `${filePrefix}_Customer_Schedule.pdf`
   )

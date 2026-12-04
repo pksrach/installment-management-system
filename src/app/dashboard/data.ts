@@ -32,6 +32,9 @@ const pendingInstallmentDetailRequests = new Map<
   Promise<SavedInstallment>
 >()
 const dashboardCacheDuration = 30_000
+const restoredDashboardCacheDuration = 30 * 60_000
+const dashboardCacheStoragePrefix =
+  'installment-management-system:dashboard-cache'
 export const selectedInstallmentStorageKey =
   'installment-management-system:selected-installment'
 
@@ -59,6 +62,98 @@ const cachedItemCategories = new Map<
 >()
 const pendingItemCategoryRequests = new Map<string, Promise<ItemCategory[]>>()
 
+const getDashboardCacheStorageKey = (
+  kind: string,
+  cacheScope: string,
+  itemId?: string
+) =>
+  `${dashboardCacheStoragePrefix}:${kind}:${encodeURIComponent(cacheScope)}${
+    itemId ? `:${encodeURIComponent(itemId)}` : ''
+  }`
+
+const removeStoredDashboardCache = (key: string) => {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem(key)
+  } catch (error) {
+    console.warn('Unable to clear dashboard session cache', error)
+  }
+}
+
+const removeStoredDashboardCachesWithPrefix = (prefix: string) => {
+  if (typeof window === 'undefined') return
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index)
+      if (key?.startsWith(prefix)) keys.push(key)
+    }
+    keys.forEach((key) => window.sessionStorage.removeItem(key))
+  } catch (error) {
+    console.warn('Unable to clear dashboard session cache', error)
+  }
+}
+
+export const clearDashboardSessionCache = () => {
+  removeStoredDashboardCachesWithPrefix(`${dashboardCacheStoragePrefix}:`)
+}
+
+const readStoredDashboardCache = <T>(key: string) => {
+  if (typeof window === 'undefined') return null
+  let serialized: string | null
+  try {
+    serialized = window.sessionStorage.getItem(key)
+  } catch (error) {
+    console.warn('Unable to read dashboard session cache', error)
+    return null
+  }
+  if (!serialized) return null
+
+  try {
+    const cached: unknown = JSON.parse(serialized)
+    if (
+      typeof cached !== 'object' ||
+      cached === null ||
+      !('cachedAt' in cached) ||
+      typeof cached.cachedAt !== 'number' ||
+      !('value' in cached)
+    ) {
+      removeStoredDashboardCache(key)
+      return null
+    }
+
+    if (
+      Date.now() - cached.cachedAt >= restoredDashboardCacheDuration ||
+      cached.cachedAt > Date.now()
+    ) {
+      removeStoredDashboardCache(key)
+      return null
+    }
+
+    return {
+      value: cached.value as T,
+      cachedAt: cached.cachedAt,
+    }
+  } catch (error) {
+    console.warn('Unable to parse dashboard session cache', error)
+    removeStoredDashboardCache(key)
+    return null
+  }
+}
+
+const writeStoredDashboardCache = <T>(
+  key: string,
+  value: T,
+  cachedAt: number
+) => {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.setItem(key, JSON.stringify({ value, cachedAt }))
+  } catch (error) {
+    console.warn('Unable to store dashboard session cache', error)
+  }
+}
+
 export const getInstallmentCacheKey = (
   cacheScope: string,
   installmentId: string
@@ -66,21 +161,62 @@ export const getInstallmentCacheKey = (
 
 export const invalidateInstallmentSummariesCache = (cacheScope: string) => {
   cachedInstallmentSummaries.delete(cacheScope)
+  removeStoredDashboardCache(
+    getDashboardCacheStorageKey('summaries', cacheScope)
+  )
 }
 
 export const invalidateItemCategoriesCache = (cacheScope: string) => {
   cachedItemCategories.delete(cacheScope)
+  removeStoredDashboardCache(
+    getDashboardCacheStorageKey('categories', cacheScope)
+  )
+}
+
+export const invalidateInstallmentDetailsCache = (
+  cacheScope: string,
+  installmentId?: string
+) => {
+  if (installmentId) {
+    installmentDetailsCache.delete(
+      getInstallmentCacheKey(cacheScope, installmentId)
+    )
+    removeStoredDashboardCache(
+      getDashboardCacheStorageKey('installment', cacheScope, installmentId)
+    )
+    return
+  }
+
+  const cacheKeyPrefix = `${cacheScope}:`
+  for (const cacheKey of installmentDetailsCache.keys()) {
+    if (cacheKey.startsWith(cacheKeyPrefix)) {
+      installmentDetailsCache.delete(cacheKey)
+    }
+  }
+  removeStoredDashboardCachesWithPrefix(
+    `${getDashboardCacheStorageKey('installment', cacheScope)}:`
+  )
 }
 
 export const fetchItemCategories = async (
   cacheScope: string
 ): Promise<ItemCategory[]> => {
+  const storageKey = getDashboardCacheStorageKey('categories', cacheScope)
   const cached = cachedItemCategories.get(cacheScope)
   if (cached && Date.now() - cached.cachedAt < dashboardCacheDuration) {
     return cached.categories
   }
+  if (cached) cachedItemCategories.delete(cacheScope)
   const pendingRequest = pendingItemCategoryRequests.get(cacheScope)
   if (pendingRequest) return pendingRequest
+  const restored = readStoredDashboardCache<ItemCategory[]>(storageKey)
+  if (restored) {
+    cachedItemCategories.set(cacheScope, {
+      categories: restored.value,
+      cachedAt: restored.cachedAt,
+    })
+    return restored.value
+  }
 
   const request = (async () => {
     const response = await fetch('/api/item-categories')
@@ -97,10 +233,12 @@ export const fetchItemCategories = async (
     }
 
     const categories = data as ItemCategory[]
+    const cachedAt = Date.now()
     cachedItemCategories.set(cacheScope, {
       categories,
-      cachedAt: Date.now(),
+      cachedAt,
     })
+    writeStoredDashboardCache(storageKey, categories, cachedAt)
     return categories
   })()
   pendingItemCategoryRequests.set(cacheScope, request)
@@ -131,6 +269,11 @@ export const cacheInstallmentDetails = (
       cachedAt,
     }
   )
+  writeStoredDashboardCache(
+    getDashboardCacheStorageKey('installment', cacheScope, installment.id),
+    installment,
+    cachedAt
+  )
 }
 
 export const fetchInstallmentDetails = async (
@@ -138,6 +281,11 @@ export const fetchInstallmentDetails = async (
   cacheScope: string
 ): Promise<SavedInstallment> => {
   const cacheKey = getInstallmentCacheKey(cacheScope, installmentId)
+  const storageKey = getDashboardCacheStorageKey(
+    'installment',
+    cacheScope,
+    installmentId
+  )
   const cached = installmentDetailsCache.get(cacheKey)
   if (cached && Date.now() - cached.cachedAt < dashboardCacheDuration) {
     return cached.installment
@@ -146,6 +294,14 @@ export const fetchInstallmentDetails = async (
 
   const pendingRequest = pendingInstallmentDetailRequests.get(cacheKey)
   if (pendingRequest) return pendingRequest
+  const restored = readStoredDashboardCache<SavedInstallment>(storageKey)
+  if (restored) {
+    installmentDetailsCache.set(cacheKey, {
+      installment: restored.value,
+      cachedAt: restored.cachedAt,
+    })
+    return restored.value
+  }
 
   const request = (async () => {
     const response = await fetch(
@@ -179,13 +335,23 @@ export const fetchInstallmentDetails = async (
 export const fetchInstallmentSummaries = async (
   cacheScope: string
 ): Promise<InstallmentSummary[]> => {
+  const storageKey = getDashboardCacheStorageKey('summaries', cacheScope)
   const cached = cachedInstallmentSummaries.get(cacheScope)
   if (cached && Date.now() - cached.cachedAt < dashboardCacheDuration) {
     return cached.summaries
   }
+  if (cached) cachedInstallmentSummaries.delete(cacheScope)
   const pendingRequest = pendingInstallmentSummariesRequests.get(cacheScope)
   if (pendingRequest) {
     return pendingRequest
+  }
+  const restored = readStoredDashboardCache<InstallmentSummary[]>(storageKey)
+  if (restored) {
+    cachedInstallmentSummaries.set(cacheScope, {
+      summaries: restored.value,
+      cachedAt: restored.cachedAt,
+    })
+    return restored.value
   }
 
   const request = (async () => {
@@ -202,10 +368,12 @@ export const fetchInstallmentSummaries = async (
       throw new Error(errorMessage)
     }
     const summaries = data as InstallmentSummary[]
+    const cachedAt = Date.now()
     cachedInstallmentSummaries.set(cacheScope, {
       summaries,
-      cachedAt: Date.now(),
+      cachedAt,
     })
+    writeStoredDashboardCache(storageKey, summaries, cachedAt)
     return summaries
   })()
   pendingInstallmentSummariesRequests.set(cacheScope, request)
