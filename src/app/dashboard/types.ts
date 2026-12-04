@@ -5,6 +5,15 @@ export type ItemCategory = {
   sortOrder: number
 }
 
+export type PendingConfirmation = {
+  title: string
+  message: string
+  confirmLabel: string
+  variant: 'primary' | 'danger'
+  onCancel: () => void
+  onConfirm: () => void
+}
+
 export type SavedScheduleEntry = {
   id: string
   monthIndex: number
