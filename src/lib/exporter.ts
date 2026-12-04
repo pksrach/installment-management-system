@@ -24,7 +24,7 @@ async function deliverExportFile(blob: Blob, filename: string) {
 
   if (isAppleMobile && navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: filename })
+      await navigator.share({ files: [file] })
       return
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return
