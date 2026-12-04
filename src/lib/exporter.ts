@@ -16,6 +16,18 @@ export interface ExportPaymentStatus {
   paymentDate?: string
 }
 
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
 function strikeThroughPaidCell(
   doc: jsPDF,
   paymentStatuses: ExportPaymentStatus[],
@@ -147,8 +159,11 @@ export function exportToExcel(
   formatExcelNumbers(wsCustomer)
   XLSX.utils.book_append_sheet(wb, wsCustomer, 'Customer Schedule')
 
-  XLSX.writeFile(
-    wb,
+  const workbook = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
+  downloadBlob(
+    new Blob([workbook], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
     `${itemCategory.replaceAll(' ', '_')}_Installment_Plan.xlsx`
   )
 }
@@ -252,7 +267,10 @@ export function exportInternalAccountingToPDF(
       strikeThroughPaidCell(internalDoc, paymentStatuses, data),
   })
 
-  internalDoc.save(`${filePrefix}_Internal_Accounting.pdf`)
+  downloadBlob(
+    internalDoc.output('blob'),
+    `${filePrefix}_Internal_Accounting.pdf`
+  )
 }
 
 export async function exportCustomerInvoiceToPDF(
@@ -424,7 +442,7 @@ export async function exportCustomerInvoiceToPDF(
   customerDoc.rect(14, fingerprintBoxY, columnWidth, 18)
   customerDoc.rect(rightColumnX, fingerprintBoxY, columnWidth, 18)
 
-  customerDoc.save(`${filePrefix}_Customer_Receipt.pdf`)
+  downloadBlob(customerDoc.output('blob'), `${filePrefix}_Customer_Receipt.pdf`)
 }
 
 export function exportCustomerScheduleToPDF(
@@ -484,5 +502,8 @@ export function exportCustomerScheduleToPDF(
       strikeThroughPaidCell(customerDoc, paymentStatuses, data),
   })
 
-  customerDoc.save(`${filePrefix}_Customer_Schedule.pdf`)
+  downloadBlob(
+    customerDoc.output('blob'),
+    `${filePrefix}_Customer_Schedule.pdf`
+  )
 }
