@@ -38,6 +38,13 @@ import type {
   SavedScheduleEntry,
 } from './types'
 
+function formatScheduleDateForConfirmation(value: string) {
+  if (!value) return 'Not set'
+
+  const [year, month, day] = value.split('-')
+  return `${day}/${month}/${year}`
+}
+
 export default function DashboardPage() {
   const { data: session } = useSession()
   const cacheScope = session?.user?.id ?? 'anonymous'
@@ -576,6 +583,11 @@ export default function DashboardPage() {
       setPaymentMessage('Scheduled payment date updated.')
     } catch (error) {
       updateScheduleDate(entry.paymentDate?.slice(0, 10) ?? null)
+      setScheduleDateDrafts((current) => {
+        const remaining = { ...current }
+        delete remaining[entryId]
+        return remaining
+      })
       setPaymentError(true)
       setPaymentMessage(
         error instanceof Error ? error.message : 'Unable to update payment date'
@@ -583,6 +595,34 @@ export default function DashboardPage() {
     } finally {
       setSavingScheduleDateEntryId(null)
     }
+  }
+
+  const confirmSchedulePaymentDate = (
+    entry: SavedScheduleEntry,
+    paymentDateValue: string
+  ) => {
+    const previousDate = entry.paymentDate?.slice(0, 10) ?? ''
+    if (previousDate === paymentDateValue) return
+
+    setScheduleDateDrafts((current) => ({
+      ...current,
+      [entry.id]: paymentDateValue,
+    }))
+    setConfirmation({
+      title: 'Update payment date?',
+      message: `Update the payment date for ${entry.monthLabel} from ${formatScheduleDateForConfirmation(previousDate)} to ${formatScheduleDateForConfirmation(paymentDateValue)}?`,
+      confirmLabel: 'Update payment date',
+      variant: 'warning',
+      onCancel: () =>
+        setScheduleDateDrafts((current) => {
+          const remaining = { ...current }
+          delete remaining[entry.id]
+          return remaining
+        }),
+      onConfirm: () => {
+        void saveSchedulePaymentDate(entry.id, paymentDateValue)
+      },
+    })
   }
 
   const confirmPayoff = () => {
@@ -802,9 +842,8 @@ export default function DashboardPage() {
                 isLoadingSelectedInstallment={isLoadingSelectedInstallment}
                 savedSchedule={savedSchedule}
                 scheduleDateValue={scheduleDateValue}
-                setScheduleDateDrafts={setScheduleDateDrafts}
+                confirmSchedulePaymentDate={confirmSchedulePaymentDate}
                 savingScheduleDateEntryId={savingScheduleDateEntryId}
-                saveSchedulePaymentDate={saveSchedulePaymentDate}
                 paymentStatus={paymentStatus}
                 recordPayment={recordPayment}
                 scheduledTotals={scheduledTotals}

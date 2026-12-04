@@ -9,7 +9,7 @@ export type PendingConfirmation = {
   title: string
   message: string
   confirmLabel: string
-  variant: 'primary' | 'danger'
+  variant: 'primary' | 'warning' | 'danger'
   onCancel: () => void
   onConfirm: () => void
 }

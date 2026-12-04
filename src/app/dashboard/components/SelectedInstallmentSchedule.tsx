@@ -1,6 +1,7 @@
 'use client'
 
 import type { Dispatch, SetStateAction } from 'react'
+import { Loader2 } from 'lucide-react'
 import DateInput from '@/components/DateInput'
 import ScrollArea from '@/components/ScrollArea'
 import { formatDecimal } from '@/lib/format-number'
@@ -22,12 +23,11 @@ type SelectedInstallmentScheduleProps = {
   isLoadingSelectedInstallment: boolean
   savedSchedule: SavedScheduleEntry[]
   scheduleDateValue: (entry: SavedScheduleEntry) => string
-  setScheduleDateDrafts: Dispatch<SetStateAction<Record<string, string>>>
-  savingScheduleDateEntryId: string | null
-  saveSchedulePaymentDate: (
-    entryId: string,
+  confirmSchedulePaymentDate: (
+    entry: SavedScheduleEntry,
     paymentDate: string
-  ) => Promise<void>
+  ) => void
+  savingScheduleDateEntryId: string | null
   paymentStatus: (entry: SavedScheduleEntry) => string
   recordPayment: (
     paymentType: InstallmentPayment['paymentType'],
@@ -48,9 +48,8 @@ export default function SelectedInstallmentSchedule({
   isLoadingSelectedInstallment,
   savedSchedule,
   scheduleDateValue,
-  setScheduleDateDrafts,
+  confirmSchedulePaymentDate,
   savingScheduleDateEntryId,
-  saveSchedulePaymentDate,
   paymentStatus,
   recordPayment,
   scheduledTotals,
@@ -172,41 +171,29 @@ export default function SelectedInstallmentSchedule({
                     {row.monthLabel}
                   </td>
                   <td className="p-3">
-                    <DateInput
-                      ariaLabel={`Payment date for ${row.monthLabel}`}
-                      value={scheduleDateValue(row)}
-                      disabled={
-                        isLoadingSelectedInstallment ||
-                        savingScheduleDateEntryId !== null
-                      }
-                      onChange={(value) =>
-                        setScheduleDateDrafts((current) => ({
-                          ...current,
-                          [row.id]: value,
-                        }))
-                      }
-                      className="block w-36 rounded border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 focus:border-blue-500 focus:outline-none disabled:opacity-60"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void saveSchedulePaymentDate(
-                          row.id,
-                          scheduleDateValue(row)
-                        )
-                      }
-                      disabled={
-                        savingScheduleDateEntryId !== null ||
-                        isLoadingSelectedInstallment ||
-                        scheduleDateValue(row) ===
-                          (row.paymentDate?.slice(0, 10) ?? '')
-                      }
-                      className="ml-1 rounded bg-blue-700 px-2 py-1 text-[10px] text-white hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {savingScheduleDateEntryId === row.id
-                        ? 'Saving...'
-                        : 'Save'}
-                    </button>
+                    <div className="flex min-w-max items-center gap-2">
+                      <DateInput
+                        ariaLabel={`Payment date for ${row.monthLabel}`}
+                        value={scheduleDateValue(row)}
+                        disabled={
+                          isLoadingSelectedInstallment ||
+                          savingScheduleDateEntryId !== null
+                        }
+                        onChange={(value) =>
+                          confirmSchedulePaymentDate(row, value)
+                        }
+                        className="w-36 flex-none rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 transition hover:border-slate-500 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-60"
+                      />
+                      {savingScheduleDateEntryId === row.id && (
+                        <span
+                          role="status"
+                          className="text-blue-300"
+                          aria-label="Saving payment date"
+                        >
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td
                     className={`${row.isPaid ? 'line-through opacity-60' : ''} p-3`}

@@ -236,7 +236,7 @@ export default function InstallmentForm({
                             !editedCategoryName.trim() ||
                             busyCategoryId === category.id
                           }
-                          className="flex-1 rounded bg-blue-600 px-2 py-1 text-[10px] text-white disabled:opacity-50"
+                          className="flex-1 rounded bg-yellow-400 px-2 py-1 text-[10px] font-medium text-slate-950 hover:bg-yellow-300 disabled:opacity-50"
                         >
                           Save
                         </button>
@@ -283,7 +283,7 @@ export default function InstallmentForm({
                             aria-label={`Edit ${category.name}`}
                             onClick={() => startEditingCategory(category)}
                             disabled={busyCategoryId === category.id}
-                            className="rounded p-1 text-slate-400 hover:text-blue-400 disabled:opacity-50"
+                            className="rounded p-1 text-yellow-300 hover:bg-yellow-400/10 hover:text-yellow-200 disabled:opacity-50"
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -293,7 +293,7 @@ export default function InstallmentForm({
                             aria-label={`Delete ${category.name}`}
                             onClick={() => deleteCategory(category)}
                             disabled={busyCategoryId === category.id}
-                            className="rounded p-1 text-slate-400 hover:text-red-400 disabled:opacity-50"
+                            className="rounded p-1 text-red-400 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -525,7 +525,11 @@ export default function InstallmentForm({
               fullPrice <= 0 ||
               downPayment > fullPrice
             }
-            className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50 text-white font-medium p-3 rounded-xl transition shadow-lg text-sm"
+            className={`w-full flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 font-medium p-3 rounded-xl transition shadow-lg text-sm ${
+              selectedInstallmentId
+                ? 'bg-yellow-400 text-slate-950 hover:bg-yellow-300'
+                : 'bg-blue-600 text-white hover:bg-blue-500'
+            }`}
           >
             <Save className="w-4 h-4" />
             <span>
