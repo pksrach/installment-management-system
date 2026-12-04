@@ -388,7 +388,7 @@ export default function InstallmentForm({
             type="date"
             value={paymentStartDate}
             onChange={(e) => setPaymentStartDate(e.target.value)}
-            className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+            className="block min-w-0 max-w-full w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
           />
         </div>
 
@@ -403,7 +403,7 @@ export default function InstallmentForm({
               type="date"
               value={invoiceIssueDate}
               onChange={(e) => setInvoiceIssueDate(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+              className="block min-w-0 max-w-full w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
             />
           </div>
           <div className="space-y-1">
