@@ -8,6 +8,9 @@ export const metadata: Metadata = {
   title: 'Installment Management System',
   description:
     'Phone & Electronics Installment Financing System for Next.js & Neon PostgreSQL',
+  icons: {
+    apple: '/logo.png',
+  },
 }
 
 export default function RootLayout({

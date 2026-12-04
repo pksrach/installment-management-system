@@ -164,3 +164,43 @@ export async function PATCH(
     throw error
   }
 }
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const session = await getServerSession(authOptions)
+  if (!session?.user?.id) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { id: true, isActive: true },
+  })
+  if (!user?.isActive) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  const { id } = await context.params
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+  ) {
+    return NextResponse.json(
+      { error: 'Invalid installment ID' },
+      { status: 400 }
+    )
+  }
+
+  const result = await prisma.installmentPlan.deleteMany({
+    where: { id, userId: user.id },
+  })
+  if (result.count === 0) {
+    return NextResponse.json(
+      { error: 'Installment not found' },
+      { status: 404 }
+    )
+  }
+
+  return NextResponse.json({ id })
+}
