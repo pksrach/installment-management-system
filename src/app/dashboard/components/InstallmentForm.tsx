@@ -155,11 +155,11 @@ export default function InstallmentForm({
   const activeCategory = itemCategory
 
   return (
-    <div className="lg:col-span-4 h-fit rounded-2xl border border-slate-700 bg-slate-800 px-3 py-6 shadow-xl sm:p-6">
+    <div className="min-w-0 lg:col-span-4 h-fit rounded-2xl border border-slate-700 bg-slate-800 px-3 py-6 shadow-xl sm:p-6">
       <ScrollArea
         id="installment-form"
         ariaLabel="installment parameters"
-        className="max-h-[70vh] space-y-5 overflow-y-auto overscroll-contain lg:max-h-none lg:overflow-visible"
+        className="max-h-[70vh] space-y-5 overflow-x-hidden overflow-y-auto overscroll-contain lg:max-h-none lg:overflow-visible"
         onClick={handleInputClick}
         onBlur={handleInputBlur}
       >
