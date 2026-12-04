@@ -7,6 +7,7 @@ import type {
   MouseEventHandler,
   SetStateAction,
 } from 'react'
+import DateInput from '@/components/DateInput'
 import ScrollArea from '@/components/ScrollArea'
 import type { CalculationResult } from '@/lib/calculator'
 import { formatDecimal } from '@/lib/format-number'
@@ -384,11 +385,11 @@ export default function InstallmentForm({
           <label className="text-xs font-semibold text-slate-300">
             First Payment Date (Optional)
           </label>
-          <input
-            type="date"
+          <DateInput
+            ariaLabel="First Payment Date (Optional)"
             value={paymentStartDate}
-            onChange={(e) => setPaymentStartDate(e.target.value)}
-            className="block min-w-0 max-w-full w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+            onChange={setPaymentStartDate}
+            className="block min-w-0 max-w-full w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
           />
         </div>
 
@@ -399,11 +400,11 @@ export default function InstallmentForm({
             <label className="text-xs font-semibold text-slate-300">
               Invoice Issue Date
             </label>
-            <input
-              type="date"
+            <DateInput
+              ariaLabel="Invoice Issue Date"
               value={invoiceIssueDate}
-              onChange={(e) => setInvoiceIssueDate(e.target.value)}
-              className="block min-w-0 max-w-full w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+              onChange={setInvoiceIssueDate}
+              className="block min-w-0 max-w-full w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
             />
           </div>
           <div className="space-y-1">

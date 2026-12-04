@@ -1,6 +1,7 @@
 'use client'
 
 import type { Dispatch, SetStateAction } from 'react'
+import DateInput from '@/components/DateInput'
 import ScrollArea from '@/components/ScrollArea'
 import { formatDecimal } from '@/lib/format-number'
 import type {
@@ -96,15 +97,15 @@ export default function SelectedInstallmentSchedule({
           )}
         </div>
         <div className="flex flex-col gap-2 sm:items-end">
-          <label className="space-y-1 text-xs text-slate-300">
+          <div className="space-y-1 text-xs text-slate-300">
             <span>Record payment date</span>
-            <input
-              type="date"
+            <DateInput
+              ariaLabel="Record payment date"
               value={paymentDate}
-              onChange={(event) => setPaymentDate(event.target.value)}
-              className="block rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              onChange={setPaymentDate}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none sm:w-64"
             />
-          </label>
+          </div>
           <button
             type="button"
             onClick={confirmPayoff}
@@ -171,21 +172,20 @@ export default function SelectedInstallmentSchedule({
                     {row.monthLabel}
                   </td>
                   <td className="p-3">
-                    <input
-                      type="date"
-                      aria-label={`Payment date for ${row.monthLabel}`}
+                    <DateInput
+                      ariaLabel={`Payment date for ${row.monthLabel}`}
                       value={scheduleDateValue(row)}
-                      onChange={(event) =>
-                        setScheduleDateDrafts((current) => ({
-                          ...current,
-                          [row.id]: event.target.value,
-                        }))
-                      }
                       disabled={
                         isLoadingSelectedInstallment ||
                         savingScheduleDateEntryId !== null
                       }
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 disabled:opacity-60"
+                      onChange={(value) =>
+                        setScheduleDateDrafts((current) => ({
+                          ...current,
+                          [row.id]: value,
+                        }))
+                      }
+                      className="block w-36 rounded border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 focus:border-blue-500 focus:outline-none disabled:opacity-60"
                     />
                     <button
                       type="button"
