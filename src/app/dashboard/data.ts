@@ -241,15 +241,13 @@ export const fetchItemCategories = async (
     writeStoredDashboardCache(storageKey, categories, cachedAt)
     return categories
   })()
-  pendingItemCategoryRequests.set(cacheScope, request)
-
-  try {
-    return await request
-  } finally {
-    if (pendingItemCategoryRequests.get(cacheScope) === request) {
+  const trackedRequest = request.finally(() => {
+    if (pendingItemCategoryRequests.get(cacheScope) === trackedRequest) {
       pendingItemCategoryRequests.delete(cacheScope)
     }
-  }
+  })
+  pendingItemCategoryRequests.set(cacheScope, trackedRequest)
+  return trackedRequest
 }
 
 export const cacheInstallmentDetails = (
@@ -376,13 +374,13 @@ export const fetchInstallmentSummaries = async (
     writeStoredDashboardCache(storageKey, summaries, cachedAt)
     return summaries
   })()
-  pendingInstallmentSummariesRequests.set(cacheScope, request)
-
-  try {
-    return await request
-  } finally {
-    if (pendingInstallmentSummariesRequests.get(cacheScope) === request) {
+  const trackedRequest = request.finally(() => {
+    if (
+      pendingInstallmentSummariesRequests.get(cacheScope) === trackedRequest
+    ) {
       pendingInstallmentSummariesRequests.delete(cacheScope)
     }
-  }
+  })
+  pendingInstallmentSummariesRequests.set(cacheScope, trackedRequest)
+  return trackedRequest
 }
