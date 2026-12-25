@@ -5,8 +5,8 @@ A full-stack Web Application built with **Next.js 14**, **Prisma ORM**, **Neon P
 ## Features
 
 1. **Google OAuth with Security Guardrail:**
-   - When a user logs in with Google for the first time, a database record is automatically created in Neon PostgreSQL with `isActive: false`.
-   - The user **cannot access** the dashboard until an admin manually sets `isActive = true` in PostgreSQL.
+   - When a user logs in with Google for the first time, a database record is automatically created in Neon PostgreSQL with `is_active = false`.
+   - The user sees an access-pending screen and cannot access the dashboard or protected API routes until an admin sets `is_active = true` in PostgreSQL. See the [Google authentication and login guide](docs/google-auth-login.md) for OAuth setup and the complete flow.
 
 2. **Database-Backed Installment Categories:**
    - Starts with **Phone**, **Computer**, **Vehicle**, **Motorcycle**, **Bike**, and **Other**.
